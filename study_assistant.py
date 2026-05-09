@@ -1,0 +1,546 @@
+from __future__ import annotations
+
+import io
+import os
+import re
+import textwrap
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+# Optional imports. The app degrades gracefully if some packages are missing.
+try:
+    import fitz  # PyMuPDF
+except Exception:  # pragma: no cover
+    fitz = None
+
+try:
+    from docx import Document
+except Exception:  # pragma: no cover
+    Document = None
+
+try:
+    from pptx import Presentation
+except Exception:  # pragma: no cover
+    Presentation = None
+
+try:
+    from sentence_transformers import SentenceTransformer
+except Exception:  # pragma: no cover
+    SentenceTransformer = None
+
+try:
+    import faiss  # type: ignore
+except Exception:  # pragma: no cover
+    faiss = None
+
+
+SUPPORTED_EXTENSIONS = {
+    ".pdf",
+    ".docx",
+    ".pptx",
+    ".txt",
+    ".md",
+    ".csv",
+    ".xlsx",
+    ".xls",
+}
+
+
+@dataclass
+class SourceRecord:
+    source_name: str
+    source_type: str
+    location: str
+    text: str
+    section: Optional[str] = None
+
+
+@dataclass
+class ChunkRecord:
+    chunk_id: str
+    source_name: str
+    source_type: str
+    location: str
+    text: str
+    section: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def citation(self) -> str:
+        if self.source_type == "pdf":
+            return f"{self.source_name}, p. {self.location}"
+        if self.source_type == "docx":
+            label = self.section or self.location
+            return f"{self.source_name}, section: {label}"
+        if self.source_type == "pptx":
+            return f"{self.source_name}, slide {self.location}"
+        if self.source_type in {"csv", "xlsx", "xls"}:
+            return f"{self.source_name}, {self.location}"
+        if self.source_type in {"txt", "md"}:
+            label = self.section or self.location
+            return f"{self.source_name}, {label}"
+        return f"{self.source_name}, {self.location}"
+
+
+class ExtractionError(Exception):
+    pass
+
+
+class MultiSourceExtractor:
+    """Extracts text + citation-friendly metadata from supported files."""
+
+    def extract_from_bytes(self, file_name: str, content: bytes) -> List[SourceRecord]:
+        ext = Path(file_name).suffix.lower()
+        if ext not in SUPPORTED_EXTENSIONS:
+            raise ExtractionError(f"Unsupported file type: {ext}")
+
+        if ext == ".pdf":
+            return self._extract_pdf(file_name, content)
+        if ext == ".docx":
+            return self._extract_docx(file_name, content)
+        if ext == ".pptx":
+            return self._extract_pptx(file_name, content)
+        if ext in {".txt", ".md"}:
+            return self._extract_text(file_name, content, ext[1:])
+        if ext in {".csv", ".xlsx", ".xls"}:
+            return self._extract_spreadsheet(file_name, content, ext[1:])
+        raise ExtractionError(f"No extractor defined for: {ext}")
+
+    def _clean_text(self, text: str) -> str:
+        text = text.replace("\xa0", " ")
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()
+
+    def _extract_pdf(self, file_name: str, content: bytes) -> List[SourceRecord]:
+        if fitz is None:
+            raise ExtractionError("PyMuPDF is not installed. Please install pymupdf.")
+        records: List[SourceRecord] = []
+        doc = fitz.open(stream=content, filetype="pdf")
+        for i, page in enumerate(doc, start=1):
+            text = self._clean_text(page.get_text("text"))
+            if text:
+                records.append(SourceRecord(file_name, "pdf", str(i), text))
+        return records
+
+    def _extract_docx(self, file_name: str, content: bytes) -> List[SourceRecord]:
+        if Document is None:
+            raise ExtractionError("python-docx is not installed. Please install python-docx.")
+        records: List[SourceRecord] = []
+        doc = Document(io.BytesIO(content))
+        current_heading = "Document Start"
+        buffer: List[str] = []
+        section_count = 0
+
+        def flush() -> None:
+            nonlocal buffer, section_count
+            text = self._clean_text("\n".join(buffer))
+            if text:
+                section_count += 1
+                records.append(
+                    SourceRecord(
+                        file_name,
+                        "docx",
+                        f"Block {section_count}",
+                        text,
+                        section=current_heading,
+                    )
+                )
+            buffer = []
+
+        for para in doc.paragraphs:
+            txt = para.text.strip()
+            if not txt:
+                continue
+            style_name = getattr(para.style, "name", "") or ""
+            if style_name.lower().startswith("heading"):
+                flush()
+                current_heading = txt
+            else:
+                buffer.append(txt)
+        flush()
+        return records
+
+    def _extract_pptx(self, file_name: str, content: bytes) -> List[SourceRecord]:
+        if Presentation is None:
+            raise ExtractionError("python-pptx is not installed. Please install python-pptx.")
+        prs = Presentation(io.BytesIO(content))
+        records: List[SourceRecord] = []
+        for idx, slide in enumerate(prs.slides, start=1):
+            parts: List[str] = []
+            for shape in slide.shapes:
+                if hasattr(shape, "text") and shape.text:
+                    parts.append(shape.text)
+            text = self._clean_text("\n".join(parts))
+            if text:
+                records.append(SourceRecord(file_name, "pptx", str(idx), text))
+        return records
+
+    def _extract_text(self, file_name: str, content: bytes, source_type: str) -> List[SourceRecord]:
+        raw = content.decode("utf-8", errors="ignore")
+        lines = raw.splitlines()
+        records: List[SourceRecord] = []
+        current_heading = "Section 1"
+        buffer: List[str] = []
+        block = 0
+
+        def flush() -> None:
+            nonlocal block, buffer
+            text = self._clean_text("\n".join(buffer))
+            if text:
+                block += 1
+                records.append(SourceRecord(file_name, source_type, f"Chunk {block}", text, section=current_heading))
+            buffer = []
+
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                flush()
+                current_heading = stripped.lstrip("# ") or current_heading
+            else:
+                buffer.append(stripped)
+        flush()
+        if not records:
+            text = self._clean_text(raw)
+            if text:
+                records.append(SourceRecord(file_name, source_type, "Chunk 1", text, section=current_heading))
+        return records
+
+    def _extract_spreadsheet(self, file_name: str, content: bytes, source_type: str) -> List[SourceRecord]:
+        records: List[SourceRecord] = []
+        if source_type == "csv":
+            df = pd.read_csv(io.BytesIO(content))
+            rows = self._dataframe_to_records(df, file_name, "csv", "Sheet1")
+            records.extend(rows)
+            return records
+
+        excel = pd.ExcelFile(io.BytesIO(content))
+        for sheet_name in excel.sheet_names:
+            df = excel.parse(sheet_name)
+            rows = self._dataframe_to_records(df, file_name, source_type, sheet_name)
+            records.extend(rows)
+        return records
+
+    def _dataframe_to_records(
+        self, df: pd.DataFrame, file_name: str, source_type: str, sheet_name: str
+    ) -> List[SourceRecord]:
+        records: List[SourceRecord] = []
+        if df.empty:
+            return records
+        df = df.fillna("")
+        for row_idx, (_, row) in enumerate(df.iterrows(), start=1):
+            pairs = []
+            for col in df.columns:
+                value = str(row[col]).strip()
+                if value:
+                    pairs.append(f"{col}: {value}")
+            text = self._clean_text("; ".join(pairs))
+            if text:
+                location = f"{sheet_name}, row {row_idx}"
+                records.append(SourceRecord(file_name, source_type, location, text, section=sheet_name))
+        return records
+
+
+class Chunker:
+    def __init__(self, chunk_size: int = 700, overlap: int = 120):
+        if overlap >= chunk_size:
+            raise ValueError("overlap must be smaller than chunk_size")
+        self.chunk_size = chunk_size
+        self.overlap = overlap
+
+    def chunk_records(self, records: List[SourceRecord]) -> List[ChunkRecord]:
+        chunks: List[ChunkRecord] = []
+        for rec_idx, record in enumerate(records, start=1):
+            pieces = self._chunk_text(record.text)
+            for part_idx, piece in enumerate(pieces, start=1):
+                chunk_id = f"{record.source_type}-{rec_idx}-{part_idx}"
+                chunks.append(
+                    ChunkRecord(
+                        chunk_id=chunk_id,
+                        source_name=record.source_name,
+                        source_type=record.source_type,
+                        location=record.location,
+                        text=piece,
+                        section=record.section,
+                        metadata={
+                            "source_name": record.source_name,
+                            "source_type": record.source_type,
+                            "location": record.location,
+                            "section": record.section,
+                        },
+                    )
+                )
+        return chunks
+
+    def _chunk_text(self, text: str) -> List[str]:
+        words = text.split()
+        if not words:
+            return []
+        chunks = []
+        start = 0
+        while start < len(words):
+            end = min(start + self.chunk_size, len(words))
+            chunk = " ".join(words[start:end]).strip()
+            if chunk:
+                chunks.append(chunk)
+            if end == len(words):
+                break
+            start = max(0, end - self.overlap)
+        return chunks
+
+
+class Embedder:
+    def __init__(self, model_name: str = "all-MiniLM-L6-v2"):
+        self.model_name = model_name
+        self._model = None
+
+    @property
+    def model(self):
+        if self._model is None:
+            if SentenceTransformer is None:
+                raise RuntimeError(
+                    "sentence-transformers is not installed. Please install it to create embeddings."
+                )
+            self._model = SentenceTransformer(self.model_name)
+        return self._model
+
+    def encode(self, texts: List[str]) -> np.ndarray:
+        vectors = self.model.encode(texts, show_progress_bar=False, normalize_embeddings=True)
+        return np.array(vectors, dtype="float32")
+
+
+class VectorStore:
+    def __init__(self) -> None:
+        self.chunks: List[ChunkRecord] = []
+        self.embeddings: Optional[np.ndarray] = None
+        self.index = None
+
+    def build(self, chunks: List[ChunkRecord], embeddings: np.ndarray) -> None:
+        self.chunks = chunks
+        self.embeddings = embeddings
+        if faiss is not None:
+            dim = embeddings.shape[1]
+            self.index = faiss.IndexFlatIP(dim)
+            self.index.add(embeddings)
+        else:
+            self.index = None
+
+    def search(self, query_vector: np.ndarray, top_k: int = 5) -> List[Tuple[ChunkRecord, float]]:
+        if self.embeddings is None or not self.chunks:
+            return []
+        q = query_vector.reshape(1, -1).astype("float32")
+        if self.index is not None:
+            scores, idx = self.index.search(q, min(top_k, len(self.chunks)))
+            results = []
+            for score, i in zip(scores[0], idx[0]):
+                if i < 0:
+                    continue
+                results.append((self.chunks[int(i)], float(score)))
+            return results
+        sims = (self.embeddings @ q.T).reshape(-1)
+        ranked = np.argsort(-sims)[:top_k]
+        return [(self.chunks[int(i)], float(sims[int(i)])) for i in ranked]
+
+
+class StudyGenerator:
+    """Simple generator layer.
+
+    If OPENAI_API_KEY is present and the openai package is installed, it uses an LLM.
+    Otherwise it falls back to deterministic evidence-based formatting so the prototype stays runnable.
+    """
+
+    def __init__(self, model_name: str = "gpt-4.1-mini"):
+        self.model_name = model_name
+        self._client = None
+        self._openai_available = False
+        api_key = os.getenv("OPENAI_API_KEY")
+        if api_key:
+            try:
+                from openai import OpenAI  # type: ignore
+
+                self._client = OpenAI(api_key=api_key)
+                self._openai_available = True
+            except Exception:
+                self._client = None
+                self._openai_available = False
+
+    def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
+        if not self._openai_available or self._client is None:
+            return None
+        try:
+            response = self._client.responses.create(
+                model=self.model_name,
+                input=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.2,
+            )
+            return getattr(response, "output_text", None)
+        except Exception:
+            return None
+
+    def summarise(self, chunks: List[ChunkRecord], max_points: int = 6) -> str:
+        evidence = self._join_evidence(chunks)
+        llm_text = self._call_llm(
+            "You are an academic study assistant. Create a clear, faithful study summary in British English.",
+            f"Summarise the following study material faithfully:\n\n{evidence}",
+        )
+        if llm_text:
+            return llm_text.strip()
+        combined = self._trim_text(" ".join(chunk.text for chunk in chunks), 1200)
+        return (
+            "Study Summary\n\n"
+            + textwrap.fill(combined, width=100)
+        )
+
+    def key_points(self, chunks: List[ChunkRecord], max_points: int = 7) -> List[str]:
+        evidence = self._join_evidence(chunks)
+        llm_text = self._call_llm(
+            "You are an academic study assistant. Extract concise key revision points in British English.",
+            f"From this material, extract up to {max_points} key points for revision:\n\n{evidence}",
+        )
+        if llm_text:
+            lines = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
+            return [line for line in lines if line][:max_points]
+        sentences = self._simple_sentences(" ".join(chunk.text for chunk in chunks))
+        return sentences[:max_points]
+
+    def answer_question(self, query: str, chunks: List[ChunkRecord]) -> str:
+        evidence = self._join_evidence(chunks)
+        llm_text = self._call_llm(
+            "You are an academic study and research assistant. Answer only from the supplied evidence. Use British English and mention uncertainty if evidence is weak.",
+            f"Question: {query}\n\nEvidence:\n{evidence}\n\nProvide a detailed grounded answer.",
+        )
+        if llm_text:
+            return llm_text.strip()
+        bullet_evidence = "\n".join(f"- {self._trim_text(chunk.text, 260)}" for chunk in chunks[:4])
+        return (
+            f"Grounded answer based on the retrieved material for: {query}\n\n"
+            f"Relevant evidence suggests the following:\n{bullet_evidence}\n\n"
+            "This response should be verified against the cited source locations shown below."
+        )
+
+    def generate_exam_questions(self, chunks: List[ChunkRecord], count: int = 5) -> List[str]:
+        evidence = self._join_evidence(chunks)
+        llm_text = self._call_llm(
+            "You are an academic revision assistant. Generate exam-style study questions in British English.",
+            f"Generate {count} exam-style questions from the following material:\n\n{evidence}",
+        )
+        if llm_text:
+            questions = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
+            return [q for q in questions if q][:count]
+        sentences = self._simple_sentences(" ".join(chunk.text for chunk in chunks))
+        questions = []
+        for i, sentence in enumerate(sentences[:count], start=1):
+            questions.append(f"Explain the significance of the following idea: {sentence}")
+        return questions
+
+    def generate_model_answer(self, question: str, chunks: List[ChunkRecord]) -> str:
+        evidence = self._join_evidence(chunks)
+        llm_text = self._call_llm(
+            "You are an academic revision assistant. Write a concise model answer in British English using only the evidence provided.",
+            f"Question: {question}\n\nEvidence:\n{evidence}\n\nWrite a model answer.",
+        )
+        if llm_text:
+            return llm_text.strip()
+        return self.answer_question(question, chunks)
+
+    def _join_evidence(self, chunks: List[ChunkRecord]) -> str:
+        parts = []
+        for chunk in chunks:
+            parts.append(f"[{chunk.citation()}]\n{chunk.text}")
+        return "\n\n".join(parts)
+
+    def _trim_text(self, text: str, limit: int) -> str:
+        text = re.sub(r"\s+", " ", text).strip()
+        return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+    def _simple_sentences(self, text: str) -> List[str]:
+        parts = re.split(r"(?<=[\.!?])\s+", re.sub(r"\s+", " ", text).strip())
+        cleaned = [self._trim_text(p, 180) for p in parts if len(p.split()) >= 6]
+        seen = set()
+        unique = []
+        for p in cleaned:
+            key = p.lower()
+            if key not in seen:
+                seen.add(key)
+                unique.append(p)
+        return unique
+
+
+class RAGStudyAssistant:
+    def __init__(self, chunk_size: int = 220, overlap: int = 40, embedding_model: str = "all-MiniLM-L6-v2"):
+        self.extractor = MultiSourceExtractor()
+        self.chunker = Chunker(chunk_size=chunk_size, overlap=overlap)
+        self.embedder = Embedder(model_name=embedding_model)
+        self.vector_store = VectorStore()
+        self.generator = StudyGenerator()
+        self.source_records: List[SourceRecord] = []
+        self.chunk_records: List[ChunkRecord] = []
+
+    def ingest_uploaded_files(self, uploaded_files: Iterable[Any]) -> Dict[str, Any]:
+        self.source_records = []
+        self.chunk_records = []
+        errors = []
+        for uploaded in uploaded_files:
+            try:
+                name = getattr(uploaded, "name", "uploaded_file")
+                content = uploaded.read() if hasattr(uploaded, "read") else uploaded.getvalue()
+                records = self.extractor.extract_from_bytes(name, content)
+                self.source_records.extend(records)
+            except Exception as exc:
+                errors.append(f"{getattr(uploaded, 'name', 'file')}: {exc}")
+        if self.source_records:
+            self.chunk_records = self.chunker.chunk_records(self.source_records)
+            embeddings = self.embedder.encode([c.text for c in self.chunk_records])
+            self.vector_store.build(self.chunk_records, embeddings)
+        return {
+            "source_units": len(self.source_records),
+            "chunks": len(self.chunk_records),
+            "errors": errors,
+            "by_type": self._counts_by_type(),
+        }
+
+    def _counts_by_type(self) -> Dict[str, int]:
+        counts: Dict[str, int] = {}
+        for rec in self.source_records:
+            counts[rec.source_type] = counts.get(rec.source_type, 0) + 1
+        return counts
+
+    def retrieve(self, query: str, top_k: int = 5, source_filter: Optional[str] = None) -> List[ChunkRecord]:
+        if not self.chunk_records:
+            return []
+        query_vec = self.embedder.encode([query])[0]
+        results = self.vector_store.search(query_vec, top_k=max(top_k * 3, top_k))
+        chunks = [chunk for chunk, _score in results]
+        if source_filter and source_filter != "All":
+            chunks = [c for c in chunks if c.source_name == source_filter or c.source_type == source_filter.lower()]
+        return chunks[:top_k]
+
+    def get_summary(self, query_or_topic: str, top_k: int = 6, source_filter: Optional[str] = None) -> Tuple[str, List[ChunkRecord]]:
+        chunks = self.retrieve(query_or_topic, top_k=top_k, source_filter=source_filter)
+        return self.generator.summarise(chunks), chunks
+
+    def get_key_points(self, query_or_topic: str, top_k: int = 6, source_filter: Optional[str] = None) -> Tuple[List[str], List[ChunkRecord]]:
+        chunks = self.retrieve(query_or_topic, top_k=top_k, source_filter=source_filter)
+        return self.generator.key_points(chunks), chunks
+
+    def answer(self, question: str, top_k: int = 5, source_filter: Optional[str] = None) -> Tuple[str, List[ChunkRecord]]:
+        chunks = self.retrieve(question, top_k=top_k, source_filter=source_filter)
+        return self.generator.answer_question(question, chunks), chunks
+
+    def exam_pack(self, topic: str, top_k: int = 6, source_filter: Optional[str] = None, count: int = 5) -> Tuple[List[str], List[str], List[ChunkRecord]]:
+        chunks = self.retrieve(topic, top_k=top_k, source_filter=source_filter)
+        questions = self.generator.generate_exam_questions(chunks, count=count)
+        answers = [self.generator.generate_model_answer(q, chunks) for q in questions]
+        return questions, answers, chunks
+
+    def available_sources(self) -> List[str]:
+        names = sorted({c.source_name for c in self.chunk_records})
+        return names
