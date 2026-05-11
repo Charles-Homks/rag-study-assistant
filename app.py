@@ -59,12 +59,76 @@ def render_evidence(chunks: List[ChunkRecord]) -> None:
             st.write(chunk.text)
 
 
-def main() -> None:
-    st.title("RAG-Based Student Study and Research Assistant")
-    st.caption(
-        "Multi-source academic assistant for summaries, key points, grounded answers, and exam-style revision content."
-    )
+_GLOBAL_CSS = """
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
+html, body, [class*="css"] { font-family: 'IBM Plex Sans', sans-serif; }
+h1, h2, h3 { font-family: 'Fraunces', serif; font-weight: 600; letter-spacing: -0.01em; }
+code, .mono { font-family: 'IBM Plex Mono', monospace; }
+
+/* Soften card edges and accent buttons */
+.stButton > button { border: 1px solid #3A3D44; border-radius: 8px; }
+.stButton > button:hover { border-color: #D4AF37; color: #D4AF37; }
+.stTabs [data-baseweb="tab-list"] { gap: 6px; }
+.stExpander { border: 1px solid #3A3D44; border-radius: 8px; }
+</style>
+"""
+
+
+def _inject_global_css() -> None:
+    """Inject Fraunces / IBM Plex Sans + button styling once per script run."""
+    st.markdown(_GLOBAL_CSS, unsafe_allow_html=True)
+
+
+def _render_top_bar(assistant: RAGStudyAssistant) -> None:
+    """Title + LLM/Fallback mode badge (task 6).
+
+    Green badge when the OpenAI client is initialised AND the most recent
+    LLM call did not fall back. Amber otherwise. Examiners can see at a
+    glance whether the live demo is on the real model or the deterministic
+    fallback.
+    """
+    gen = assistant.generator
+    available = bool(gen._openai_available)
+    fell_back = gen.last_mode == "fallback"
+    is_llm = available and not fell_back
+
+    if is_llm:
+        badge_bg = "#7FB069"  # green
+        badge_text = f"LLM mode · {gen.model_name}"
+    else:
+        badge_bg = "#E8B547"  # amber
+        badge_text = "Fallback mode · deterministic"
+
+    html = f"""
+    <div style="display:flex;align-items:center;justify-content:space-between;
+                gap:16px;flex-wrap:wrap;margin:0 0 0.25rem 0;">
+      <h1 style="margin:0;font-family:'Fraunces',serif;font-weight:600;
+                 letter-spacing:-0.01em;line-height:1.15;">
+        RAG-Based Student Study and Research Assistant
+      </h1>
+      <span style="display:inline-flex;align-items:center;gap:8px;
+                   padding:6px 14px;background:{badge_bg};color:#1F2024;
+                   border-radius:999px;font-size:13px;font-weight:600;
+                   white-space:nowrap;
+                   font-family:'IBM Plex Sans',system-ui,sans-serif;">
+        <span style="width:8px;height:8px;background:#1F2024;
+                     border-radius:50%;opacity:0.85;"></span>
+        {badge_text}
+      </span>
+    </div>
+    <p style="color:#B6B0A4;margin:0 0 1rem 0;
+              font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:14px;">
+      Multi-source academic assistant for summaries, key points,
+      grounded answers, and exam-style revision content.
+    </p>
+    """
+    st.markdown(html, unsafe_allow_html=True)
+
+
+def main() -> None:
+    _inject_global_css()
     with st.sidebar:
         st.header("Settings")
         chunk_size = st.slider("Chunk size (words)", min_value=120, max_value=450, value=220, step=20)
@@ -81,6 +145,7 @@ def main() -> None:
         st.markdown("**Limited support planned later**: HTML/web pages and OCR-based scanned images")
 
     assistant = get_assistant(chunk_size, overlap, embedding_model)
+    _render_top_bar(assistant)
 
     st.subheader("1. Upload and index academic materials")
     uploaded_files = st.file_uploader(
