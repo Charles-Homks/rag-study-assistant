@@ -487,7 +487,74 @@ class StudyGenerator:
         )
         if llm_text:
             return llm_text.strip()
-        return self.answer_question(question, chunks)
+        return self._fallback_model_answer(question, chunks)
+
+    # --- Fallback model-answer helpers (task 3) -------------------------------
+    # The fallback for generate_model_answer must NOT delegate to
+    # answer_question — otherwise the Exam-pack tab and the Q&A tab would
+    # produce identical text in fallback mode and examiners could conflate them.
+    # Instead we emit a structured four-section template.
+
+    _CODE_HINTS = (
+        "def ", "class ", "return ", "import ", "for ", "while ",
+        "->", "==", "!=", ">=", "<=", "(", ")", "{", "}", ";", "::",
+    )
+
+    def _looks_numeric_or_code(self, text: str) -> bool:
+        if re.search(r"\d[\d,\.]*\s*%?", text) and len(re.findall(r"\d", text)) >= 3:
+            return True
+        lowered = text.lower()
+        hits = sum(1 for token in self._CODE_HINTS if token in lowered)
+        return hits >= 2
+
+    def _fallback_model_answer(self, question: str, chunks: List[ChunkRecord]) -> str:
+        if not chunks:
+            return (
+                f"**Model answer for:** {question}\n\n"
+                "**Definition.** No matching evidence was retrieved for this question.\n"
+                "**Explanation.** Broaden the source filter or rephrase the question.\n"
+                "**Worked example.** Not available.\n"
+                "**Caveat / source.** No citations to report."
+            )
+
+        definition = self._trim_text(chunks[0].text, 200)
+
+        explanation_parts = [self._trim_text(c.text, 220) for c in chunks[1:3]]
+        if explanation_parts:
+            explanation = " ".join(explanation_parts)
+        elif len(chunks) == 1:
+            explanation = (
+                "Only one evidence chunk was available, so the explanation "
+                "mirrors the definition above."
+            )
+        else:
+            explanation = "Insufficient supporting material to elaborate."
+
+        example_chunk = next(
+            (c for c in chunks if self._looks_numeric_or_code(c.text)),
+            None,
+        )
+        if example_chunk is not None:
+            example = self._trim_text(example_chunk.text, 260)
+        else:
+            example = (
+                "No worked numerical or code example was found in the "
+                "retrieved evidence."
+            )
+
+        citations = [f"- {c.citation()}" for c in chunks]
+        caveat = (
+            "Answer assembled deterministically from retrieved evidence; "
+            "verify against the cited locations below.\n" + "\n".join(citations)
+        )
+
+        return (
+            f"**Model answer for:** {question}\n\n"
+            f"**Definition.** {definition}\n\n"
+            f"**Explanation.** {explanation}\n\n"
+            f"**Worked example.** {example}\n\n"
+            f"**Caveat / source.** {caveat}"
+        )
 
     def _join_evidence(self, chunks: List[ChunkRecord]) -> str:
         parts = []
