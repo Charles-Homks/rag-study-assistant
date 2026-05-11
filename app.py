@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from typing import List
+from typing import List, Tuple
 
 import streamlit as st
 
@@ -15,6 +15,47 @@ from exporters import (
     sections_for_answer,
     sections_for_exam_pack,
 )
+
+
+# --- Task 10 helpers: keep uploaded files alive across settings changes ---
+
+class _StashedFile:
+    """Adapter so bytes cached in session_state look like an uploaded file.
+
+    ``RAGStudyAssistant.ingest_uploaded_files`` only needs ``.name`` and
+    one of ``.read`` / ``.getvalue``. This minimal adapter satisfies both,
+    so task 10's auto-re-ingest can replay the original upload without
+    asking the user.
+    """
+
+    def __init__(self, name: str, data: bytes) -> None:
+        self.name = name
+        self._data = data
+
+    def read(self) -> bytes:
+        return self._data
+
+    def getvalue(self) -> bytes:
+        return self._data
+
+
+def _snapshot_uploads(uploaded_files) -> List[Tuple[str, bytes]]:
+    """Read every Streamlit UploadedFile into ``(name, bytes)`` pairs."""
+    out: List[Tuple[str, bytes]] = []
+    for uf in uploaded_files or []:
+        if hasattr(uf, "getvalue"):
+            data = uf.getvalue()
+        else:
+            data = uf.read()
+        out.append((getattr(uf, "name", "uploaded_file"), data))
+    return out
+
+
+def _clear_generation_results() -> None:
+    """Drop cached tab outputs (citations from prior index are now stale)."""
+    for key in ("result_summary", "result_key_points",
+                "result_ask", "result_exam_pack"):
+        st.session_state.pop(key, None)
 
 
 def _resolve_mode(assistant: RAGStudyAssistant) -> str:
@@ -157,9 +198,10 @@ def main() -> None:
         top_k = st.slider("Top-k retrieval", min_value=2, max_value=10, value=5)
         embedding_model = st.text_input("Embedding model", value="all-MiniLM-L6-v2")
         st.markdown("---")
-        st.warning(
-            "⚠️ Changing chunk size, overlap, or embedding model resets the index. "
-            "Re-upload and re-index your files after adjusting these settings."
+        st.caption(
+            "Changing chunk size, overlap, or embedding model rebuilds the "
+            "index automatically from the most recently uploaded files. "
+            "Use **Clear index** to start fresh."
         )
         st.markdown("---")
         st.markdown("**Core supported formats**: PDF, DOCX, PPTX, CSV/Excel, TXT/Markdown")
@@ -168,6 +210,26 @@ def main() -> None:
     assistant = get_assistant(chunk_size, overlap, embedding_model)
     _render_top_bar(assistant)
 
+    # ---- Task 10: auto re-ingest from cached bytes after settings change ---
+    # ``get_assistant`` is keyed on chunk_size/overlap/embedding_model, so
+    # changing any of them gets us a fresh empty assistant. If we still
+    # hold the original upload bytes from a previous indexing run, replay
+    # them silently so the user does not have to re-upload.
+    if (not assistant.chunk_records) and st.session_state.get("uploaded_bytes"):
+        cached: List[Tuple[str, bytes]] = st.session_state["uploaded_bytes"]
+        with st.spinner(
+            f"Settings changed — re-indexing {len(cached)} cached file(s)..."
+        ):
+            stats = assistant.ingest_uploaded_files(
+                [_StashedFile(name, data) for name, data in cached]
+            )
+        log_indexing(stats)
+        _clear_generation_results()
+        st.info(
+            f"Re-indexed {stats['source_units']} source units / "
+            f"{stats['chunks']} chunks from the previously uploaded files."
+        )
+
     st.subheader("1. Upload and index academic materials")
     uploaded_files = st.file_uploader(
         "Upload one or more academic materials",
@@ -175,10 +237,37 @@ def main() -> None:
         accept_multiple_files=True,
     )
 
-    if st.button("Index uploaded materials", type="primary", disabled=not uploaded_files):
+    index_col, clear_col = st.columns([3, 1])
+    with index_col:
+        do_index = st.button(
+            "Index uploaded materials",
+            type="primary",
+            disabled=not uploaded_files,
+        )
+    with clear_col:
+        do_clear = st.button(
+            "Clear index",
+            help="Drop all indexed content and forget cached uploads.",
+        )
+
+    if do_clear:
+        st.session_state["uploaded_bytes"] = []
+        _clear_generation_results()
+        st.cache_resource.clear()
+        st.success("Index cleared. Upload fresh files to begin.")
+        st.rerun()
+
+    if do_index:
+        # Snapshot bytes BEFORE handing the wrappers to the ingester so we
+        # can replay them after a settings change without re-uploading.
+        snapshot = _snapshot_uploads(uploaded_files)
+        st.session_state["uploaded_bytes"] = snapshot
+        _clear_generation_results()
         start = time.perf_counter()
         with st.spinner("Extracting, chunking, embedding, and indexing materials..."):
-            stats = assistant.ingest_uploaded_files(uploaded_files or [])
+            stats = assistant.ingest_uploaded_files(
+                [_StashedFile(name, data) for name, data in snapshot]
+            )
         elapsed = time.perf_counter() - start
         log_indexing(stats)
         st.success(f"Indexing complete in {elapsed:.2f} seconds.")
