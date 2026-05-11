@@ -649,6 +649,10 @@ class RAGStudyAssistant:
             chunks = [c for c in chunks if c.source_type == wanted]
         return chunks[:top_k]
 
+    # Empty chunks list IS the empty-state sentinel (task 9). All four
+    # wrappers short-circuit on it so the generator never runs on empty
+    # input — the UI then renders the empty-state banner instead.
+
     def get_summary(
         self,
         query_or_topic: str,
@@ -660,6 +664,8 @@ class RAGStudyAssistant:
             query_or_topic, top_k=top_k,
             source_file=source_file, source_type=source_type,
         )
+        if not chunks:
+            return "", chunks
         return self.generator.summarise(chunks), chunks
 
     def get_key_points(
@@ -673,6 +679,8 @@ class RAGStudyAssistant:
             query_or_topic, top_k=top_k,
             source_file=source_file, source_type=source_type,
         )
+        if not chunks:
+            return [], chunks
         return self.generator.key_points(chunks), chunks
 
     def answer(
@@ -686,6 +694,8 @@ class RAGStudyAssistant:
             question, top_k=top_k,
             source_file=source_file, source_type=source_type,
         )
+        if not chunks:
+            return "", chunks
         return self.generator.answer_question(question, chunks), chunks
 
     def exam_pack(
@@ -700,6 +710,8 @@ class RAGStudyAssistant:
             topic, top_k=top_k,
             source_file=source_file, source_type=source_type,
         )
+        if not chunks:
+            return [], [], chunks
         questions = self.generator.generate_exam_questions(chunks, count=count)
         answers = [self.generator.generate_model_answer(q, chunks) for q in questions]
         return questions, answers, chunks

@@ -23,6 +23,13 @@ def _resolve_mode(assistant: RAGStudyAssistant) -> str:
     )
 
 
+# Task 9: shown when the two-axis filter excludes every chunk.
+EMPTY_FILTER_MSG = (
+    "No matching evidence in the selected sources. "
+    "Try a broader filter or different keywords."
+)
+
+
 def _record_query(assistant: RAGStudyAssistant, tab: str, query: str,
                   start: float, chunks: List[ChunkRecord]) -> None:
     """Latency + mode + retrieval count for one generation call."""
@@ -230,16 +237,22 @@ def main() -> None:
             )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "summary", summary_topic, start, chunks)
-            st.session_state["result_summary"] = {
-                "query": summary_topic,
-                "text": summary,
-                "chunks": chunks,
-                "elapsed": elapsed,
-                "mode": _resolve_mode(assistant),
-                "model_name": assistant.generator.model_name,
-            }
+            if not chunks:
+                st.session_state["result_summary"] = {"empty": True}
+            else:
+                st.session_state["result_summary"] = {
+                    "empty": False,
+                    "query": summary_topic,
+                    "text": summary,
+                    "chunks": chunks,
+                    "elapsed": elapsed,
+                    "mode": _resolve_mode(assistant),
+                    "model_name": assistant.generator.model_name,
+                }
         res = st.session_state.get("result_summary")
-        if res:
+        if res and res.get("empty"):
+            st.warning(EMPTY_FILTER_MSG)
+        elif res:
             st.write(res["text"])
             st.caption(f"Generated in {res['elapsed']:.2f} seconds")
             render_citations(res["chunks"])
@@ -275,16 +288,22 @@ def main() -> None:
             )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "key_points", kp_topic, start, chunks)
-            st.session_state["result_key_points"] = {
-                "query": kp_topic,
-                "points": list(points),
-                "chunks": chunks,
-                "elapsed": elapsed,
-                "mode": _resolve_mode(assistant),
-                "model_name": assistant.generator.model_name,
-            }
+            if not chunks:
+                st.session_state["result_key_points"] = {"empty": True}
+            else:
+                st.session_state["result_key_points"] = {
+                    "empty": False,
+                    "query": kp_topic,
+                    "points": list(points),
+                    "chunks": chunks,
+                    "elapsed": elapsed,
+                    "mode": _resolve_mode(assistant),
+                    "model_name": assistant.generator.model_name,
+                }
         res = st.session_state.get("result_key_points")
-        if res:
+        if res and res.get("empty"):
+            st.warning(EMPTY_FILTER_MSG)
+        elif res:
             for i, point in enumerate(res["points"], start=1):
                 st.write(f"{i}. {point}")
             st.caption(f"Generated in {res['elapsed']:.2f} seconds")
@@ -322,16 +341,22 @@ def main() -> None:
             )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "ask", question, start, chunks)
-            st.session_state["result_ask"] = {
-                "query": question,
-                "text": answer,
-                "chunks": chunks,
-                "elapsed": elapsed,
-                "mode": _resolve_mode(assistant),
-                "model_name": assistant.generator.model_name,
-            }
+            if not chunks:
+                st.session_state["result_ask"] = {"empty": True}
+            else:
+                st.session_state["result_ask"] = {
+                    "empty": False,
+                    "query": question,
+                    "text": answer,
+                    "chunks": chunks,
+                    "elapsed": elapsed,
+                    "mode": _resolve_mode(assistant),
+                    "model_name": assistant.generator.model_name,
+                }
         res = st.session_state.get("result_ask")
-        if res:
+        if res and res.get("empty"):
+            st.warning(EMPTY_FILTER_MSG)
+        elif res:
             st.write(res["text"])
             st.caption(f"Generated in {res['elapsed']:.2f} seconds")
             render_citations(res["chunks"])
@@ -371,17 +396,23 @@ def main() -> None:
             )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "exam_pack", exam_topic, start, chunks)
-            st.session_state["result_exam_pack"] = {
-                "query": exam_topic,
-                "questions": list(questions),
-                "answers": list(answers),
-                "chunks": chunks,
-                "elapsed": elapsed,
-                "mode": _resolve_mode(assistant),
-                "model_name": assistant.generator.model_name,
-            }
+            if not chunks:
+                st.session_state["result_exam_pack"] = {"empty": True}
+            else:
+                st.session_state["result_exam_pack"] = {
+                    "empty": False,
+                    "query": exam_topic,
+                    "questions": list(questions),
+                    "answers": list(answers),
+                    "chunks": chunks,
+                    "elapsed": elapsed,
+                    "mode": _resolve_mode(assistant),
+                    "model_name": assistant.generator.model_name,
+                }
         res = st.session_state.get("result_exam_pack")
-        if res:
+        if res and res.get("empty"):
+            st.warning(EMPTY_FILTER_MSG)
+        elif res:
             for idx, (q, a) in enumerate(zip(res["questions"], res["answers"]), start=1):
                 st.markdown(f"**Question {idx}:** {q}")
                 st.markdown(f"**Model answer {idx}:** {a}")
