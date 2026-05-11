@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import textwrap
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -358,6 +360,12 @@ class StudyGenerator:
         self.model_name = model_name
         self._client = None
         self._openai_available = False
+        # Public state for UI introspection (task 1):
+        # last_mode is "llm" when the most recent _call_llm produced output, or
+        # "fallback" when it could not (no key, init failure, exception, or empty output).
+        self.last_mode: Optional[str] = None
+        self.last_error: Optional[str] = None
+        self._logs_dir = Path("logs")
         api_key = os.getenv("OPENAI_API_KEY")
         if api_key:
             try:
@@ -365,12 +373,30 @@ class StudyGenerator:
 
                 self._client = OpenAI(api_key=api_key)
                 self._openai_available = True
-            except Exception:
+            except Exception as exc:
                 self._client = None
                 self._openai_available = False
+                self.last_error = f"OpenAI client init failed: {exc!r}"
+                self._log_error(self.last_error)
+
+    def _log_error(self, message: str) -> None:
+        """Append a JSONL line describing an LLM failure. Silent on IO errors."""
+        try:
+            self._logs_dir.mkdir(parents=True, exist_ok=True)
+            entry = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "model": self.model_name,
+                "error": message,
+            }
+            with (self._logs_dir / "llm_errors.jsonl").open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            # Logging must never crash generation.
+            pass
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
         if not self._openai_available or self._client is None:
+            self.last_mode = "fallback"
             return None
         try:
             response = self._client.responses.create(
@@ -381,8 +407,20 @@ class StudyGenerator:
                 ],
                 temperature=0.2,
             )
-            return getattr(response, "output_text", None)
-        except Exception:
+            text = getattr(response, "output_text", None)
+            if text and text.strip():
+                self.last_mode = "llm"
+                self.last_error = None
+                return text
+            # Empty / missing output: treat as fallback, log a soft notice.
+            self.last_mode = "fallback"
+            self.last_error = "LLM returned empty output_text"
+            self._log_error(self.last_error)
+            return None
+        except Exception as exc:
+            self.last_mode = "fallback"
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            self._log_error(self.last_error)
             return None
 
     def summarise(self, chunks: List[ChunkRecord], max_points: int = 6) -> str:
