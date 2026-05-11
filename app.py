@@ -7,6 +7,20 @@ import streamlit as st
 
 from study_assistant import RAGStudyAssistant, ChunkRecord
 from metrics import log_indexing, log_query, load_metrics
+from exporters import (
+    DOCX_MIME,
+    build_docx,
+    sections_for_summary,
+    sections_for_key_points,
+    sections_for_answer,
+    sections_for_exam_pack,
+)
+
+
+def _resolve_mode(assistant: RAGStudyAssistant) -> str:
+    return assistant.generator.last_mode or (
+        "llm" if assistant.generator._openai_available else "fallback"
+    )
 
 
 def _record_query(assistant: RAGStudyAssistant, tab: str, query: str,
@@ -199,11 +213,37 @@ def main() -> None:
         if st.button("Generate summary"):
             start = time.perf_counter()
             summary, chunks = assistant.get_summary(summary_topic, top_k=top_k, source_filter=source_filter)
+            elapsed = time.perf_counter() - start
             _record_query(assistant, "summary", summary_topic, start, chunks)
-            st.write(summary)
-            st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
-            render_citations(chunks)
-            render_evidence(chunks)
+            st.session_state["result_summary"] = {
+                "query": summary_topic,
+                "text": summary,
+                "chunks": chunks,
+                "elapsed": elapsed,
+                "mode": _resolve_mode(assistant),
+                "model_name": assistant.generator.model_name,
+            }
+        res = st.session_state.get("result_summary")
+        if res:
+            st.write(res["text"])
+            st.caption(f"Generated in {res['elapsed']:.2f} seconds")
+            render_citations(res["chunks"])
+            render_evidence(res["chunks"])
+            docx_bytes = build_docx(
+                tab_title="Study summary",
+                query=res["query"],
+                sections=sections_for_summary(res["text"]),
+                chunks=res["chunks"],
+                mode=res["mode"],
+                model_name=res["model_name"] if res["mode"] == "llm" else None,
+            )
+            st.download_button(
+                "Export to .docx",
+                data=docx_bytes,
+                file_name="study_summary.docx",
+                mime=DOCX_MIME,
+                key="dl_summary",
+            )
 
     with tab2:
         st.subheader("Extract key points")
@@ -215,12 +255,38 @@ def main() -> None:
         if st.button("Extract key points"):
             start = time.perf_counter()
             points, chunks = assistant.get_key_points(kp_topic, top_k=top_k, source_filter=source_filter)
+            elapsed = time.perf_counter() - start
             _record_query(assistant, "key_points", kp_topic, start, chunks)
-            for i, point in enumerate(points, start=1):
+            st.session_state["result_key_points"] = {
+                "query": kp_topic,
+                "points": list(points),
+                "chunks": chunks,
+                "elapsed": elapsed,
+                "mode": _resolve_mode(assistant),
+                "model_name": assistant.generator.model_name,
+            }
+        res = st.session_state.get("result_key_points")
+        if res:
+            for i, point in enumerate(res["points"], start=1):
                 st.write(f"{i}. {point}")
-            st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
-            render_citations(chunks)
-            render_evidence(chunks)
+            st.caption(f"Generated in {res['elapsed']:.2f} seconds")
+            render_citations(res["chunks"])
+            render_evidence(res["chunks"])
+            docx_bytes = build_docx(
+                tab_title="Key points",
+                query=res["query"],
+                sections=sections_for_key_points(res["points"]),
+                chunks=res["chunks"],
+                mode=res["mode"],
+                model_name=res["model_name"] if res["mode"] == "llm" else None,
+            )
+            st.download_button(
+                "Export to .docx",
+                data=docx_bytes,
+                file_name="key_points.docx",
+                mime=DOCX_MIME,
+                key="dl_key_points",
+            )
 
     with tab3:
         st.subheader("Ask a detailed grounded question")
@@ -233,11 +299,37 @@ def main() -> None:
         if st.button("Answer question"):
             start = time.perf_counter()
             answer, chunks = assistant.answer(question, top_k=top_k, source_filter=source_filter)
+            elapsed = time.perf_counter() - start
             _record_query(assistant, "ask", question, start, chunks)
-            st.write(answer)
-            st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
-            render_citations(chunks)
-            render_evidence(chunks)
+            st.session_state["result_ask"] = {
+                "query": question,
+                "text": answer,
+                "chunks": chunks,
+                "elapsed": elapsed,
+                "mode": _resolve_mode(assistant),
+                "model_name": assistant.generator.model_name,
+            }
+        res = st.session_state.get("result_ask")
+        if res:
+            st.write(res["text"])
+            st.caption(f"Generated in {res['elapsed']:.2f} seconds")
+            render_citations(res["chunks"])
+            render_evidence(res["chunks"])
+            docx_bytes = build_docx(
+                tab_title="Ask question",
+                query=res["query"],
+                sections=sections_for_answer(res["text"]),
+                chunks=res["chunks"],
+                mode=res["mode"],
+                model_name=res["model_name"] if res["mode"] == "llm" else None,
+            )
+            st.download_button(
+                "Export to .docx",
+                data=docx_bytes,
+                file_name="answer.docx",
+                mime=DOCX_MIME,
+                key="dl_ask",
+            )
 
     with tab4:
         st.subheader("Generate exam-style questions and model answers")
@@ -255,14 +347,41 @@ def main() -> None:
                 source_filter=source_filter,
                 count=question_count,
             )
+            elapsed = time.perf_counter() - start
             _record_query(assistant, "exam_pack", exam_topic, start, chunks)
-            for idx, (q, a) in enumerate(zip(questions, answers), start=1):
+            st.session_state["result_exam_pack"] = {
+                "query": exam_topic,
+                "questions": list(questions),
+                "answers": list(answers),
+                "chunks": chunks,
+                "elapsed": elapsed,
+                "mode": _resolve_mode(assistant),
+                "model_name": assistant.generator.model_name,
+            }
+        res = st.session_state.get("result_exam_pack")
+        if res:
+            for idx, (q, a) in enumerate(zip(res["questions"], res["answers"]), start=1):
                 st.markdown(f"**Question {idx}:** {q}")
                 st.markdown(f"**Model answer {idx}:** {a}")
                 st.markdown("---")
-            st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
-            render_citations(chunks)
-            render_evidence(chunks)
+            st.caption(f"Generated in {res['elapsed']:.2f} seconds")
+            render_citations(res["chunks"])
+            render_evidence(res["chunks"])
+            docx_bytes = build_docx(
+                tab_title="Exam pack",
+                query=res["query"],
+                sections=sections_for_exam_pack(res["questions"], res["answers"]),
+                chunks=res["chunks"],
+                mode=res["mode"],
+                model_name=res["model_name"] if res["mode"] == "llm" else None,
+            )
+            st.download_button(
+                "Export to .docx",
+                data=docx_bytes,
+                file_name="exam_pack.docx",
+                mime=DOCX_MIME,
+                key="dl_exam_pack",
+            )
 
     with tab5:
         render_metrics_tab()
