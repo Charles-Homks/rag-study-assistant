@@ -6,7 +6,7 @@ from typing import List
 import streamlit as st
 
 from study_assistant import RAGStudyAssistant, ChunkRecord
-from metrics import log_indexing, log_query
+from metrics import log_indexing, log_query, load_metrics
 
 
 def _record_query(assistant: RAGStudyAssistant, tab: str, query: str,
@@ -114,8 +114,14 @@ def main() -> None:
     source_options = ["All"] + assistant.available_sources() + sorted({c.source_type.upper() for c in assistant.chunk_records})
     source_filter = st.selectbox("Optional source filter", options=source_options)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
-        ["Study summary", "Key points", "Ask question", "Exam questions + model answers"]
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+        [
+            "Study summary",
+            "Key points",
+            "Ask question",
+            "Exam questions + model answers",
+            "Project metrics",
+        ]
     )
 
     with tab1:
@@ -192,6 +198,105 @@ def main() -> None:
             st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
             render_citations(chunks)
             render_evidence(chunks)
+
+    with tab5:
+        render_metrics_tab()
+
+
+def render_metrics_tab() -> None:
+    """Chapter-Four evidence dashboard: live metrics from logs/metrics.jsonl."""
+    st.subheader("Project metrics")
+    st.caption(
+        "Live indexing and query telemetry. Persisted across sessions in "
+        "`logs/metrics.jsonl`."
+    )
+
+    df = load_metrics()
+    if df.empty:
+        st.info(
+            "No metrics recorded yet. Index a few documents and run any "
+            "generation tab to populate this dashboard."
+        )
+        return
+
+    queries = df[df["kind"] == "query"].copy() if "kind" in df.columns else df.iloc[0:0]
+    indexing = df[df["kind"] == "indexing"].copy() if "kind" in df.columns else df.iloc[0:0]
+
+    # ---- 4 summary cards ----------------------------------------------------
+    total_queries = int(len(queries))
+    avg_latency = float(queries["latency_ms"].mean()) if total_queries else 0.0
+    if total_queries:
+        llm_share = float((queries["mode"] == "llm").mean()) * 100.0
+    else:
+        llm_share = 0.0
+    total_chunks_indexed = int(indexing["chunks"].sum()) if not indexing.empty else 0
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Total queries", total_queries)
+    c2.metric("Avg latency (ms)", f"{avg_latency:,.0f}")
+    c3.metric("LLM mode share", f"{llm_share:.0f}%")
+    c4.metric("Total chunks indexed", total_chunks_indexed)
+
+    if queries.empty:
+        st.info(
+            "Indexing rows recorded, but no query rows yet — try a tab "
+            "above to populate the charts."
+        )
+        return
+
+    # Theme tokens (must match Claude Design palette)
+    GOLD = "#D4AF37"
+    GREEN = "#7FB069"
+    AMBER = "#E8B547"
+
+    # ---- Chart 1: latency over time -----------------------------------------
+    st.markdown("##### Latency over time")
+    latency_series = (
+        queries.set_index("timestamp")[["latency_ms"]]
+        .sort_index()
+        .rename(columns={"latency_ms": "Latency (ms)"})
+    )
+    st.line_chart(latency_series, color=GOLD, height=220)
+
+    # ---- Chart 2: queries per day -------------------------------------------
+    st.markdown("##### Queries per day")
+    per_day = (
+        queries.assign(day=queries["timestamp"].dt.tz_convert(None).dt.floor("D"))
+        .groupby("day")
+        .size()
+        .rename("Queries")
+        .to_frame()
+    )
+    st.line_chart(per_day, color=GREEN, height=220)
+
+    # ---- Chart 3: mode distribution by day ----------------------------------
+    st.markdown("##### Mode distribution by day")
+    mode_by_day = (
+        queries.assign(day=queries["timestamp"].dt.tz_convert(None).dt.floor("D"))
+        .groupby(["day", "mode"])
+        .size()
+        .unstack(fill_value=0)
+        .sort_index()
+    )
+    # Map mode columns to a stable palette (gold = llm, amber = fallback).
+    mode_colors = []
+    for col in mode_by_day.columns:
+        if col == "llm":
+            mode_colors.append(GOLD)
+        elif col == "fallback":
+            mode_colors.append(AMBER)
+        else:
+            mode_colors.append(GREEN)
+    st.line_chart(mode_by_day, color=mode_colors, height=220)
+
+    # ---- Last 20 query rows -------------------------------------------------
+    st.markdown("##### Recent queries")
+    recent = (
+        queries.sort_values("timestamp", ascending=False)
+        .head(20)[["timestamp", "tab", "mode", "latency_ms", "chunks_retrieved", "query"]]
+        .reset_index(drop=True)
+    )
+    st.dataframe(recent, use_container_width=True, hide_index=True)
 
 
 if __name__ == "__main__":
