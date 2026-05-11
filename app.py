@@ -190,8 +190,20 @@ def main() -> None:
         st.info("Upload and index files to begin.")
         return
 
-    source_options = ["All"] + assistant.available_sources() + sorted({c.source_type.upper() for c in assistant.chunk_records})
-    source_filter = st.selectbox("Optional source filter", options=source_options)
+    # --- Two-axis filter row (task 8) ---------------------------------------
+    file_col, type_col = st.columns(2)
+    with file_col:
+        source_file = st.selectbox(
+            "Source file",
+            options=["All files"] + assistant.available_sources(),
+            key="filter_source_file",
+        )
+    with type_col:
+        source_type = st.selectbox(
+            "Source type",
+            options=["All types", "PDF", "DOCX", "PPTX", "CSV", "XLSX", "TXT", "MD"],
+            key="filter_source_type",
+        )
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
@@ -212,7 +224,10 @@ def main() -> None:
         )
         if st.button("Generate summary"):
             start = time.perf_counter()
-            summary, chunks = assistant.get_summary(summary_topic, top_k=top_k, source_filter=source_filter)
+            summary, chunks = assistant.get_summary(
+                summary_topic, top_k=top_k,
+                source_file=source_file, source_type=source_type,
+            )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "summary", summary_topic, start, chunks)
             st.session_state["result_summary"] = {
@@ -254,7 +269,10 @@ def main() -> None:
         )
         if st.button("Extract key points"):
             start = time.perf_counter()
-            points, chunks = assistant.get_key_points(kp_topic, top_k=top_k, source_filter=source_filter)
+            points, chunks = assistant.get_key_points(
+                kp_topic, top_k=top_k,
+                source_file=source_file, source_type=source_type,
+            )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "key_points", kp_topic, start, chunks)
             st.session_state["result_key_points"] = {
@@ -298,7 +316,10 @@ def main() -> None:
         )
         if st.button("Answer question"):
             start = time.perf_counter()
-            answer, chunks = assistant.answer(question, top_k=top_k, source_filter=source_filter)
+            answer, chunks = assistant.answer(
+                question, top_k=top_k,
+                source_file=source_file, source_type=source_type,
+            )
             elapsed = time.perf_counter() - start
             _record_query(assistant, "ask", question, start, chunks)
             st.session_state["result_ask"] = {
@@ -344,7 +365,8 @@ def main() -> None:
             questions, answers, chunks = assistant.exam_pack(
                 exam_topic,
                 top_k=top_k,
-                source_filter=source_filter,
+                source_file=source_file,
+                source_type=source_type,
                 count=question_count,
             )
             elapsed = time.perf_counter() - start

@@ -618,30 +618,88 @@ class RAGStudyAssistant:
             counts[rec.source_type] = counts.get(rec.source_type, 0) + 1
         return counts
 
-    def retrieve(self, query: str, top_k: int = 5, source_filter: Optional[str] = None) -> List[ChunkRecord]:
+    # Sentinel values for "no filter applied" on the two selector axes.
+    ALL_FILES = "All files"
+    ALL_TYPES = "All types"
+
+    def retrieve(
+        self,
+        query: str,
+        top_k: int = 5,
+        source_file: Optional[str] = None,
+        source_type: Optional[str] = None,
+    ) -> List[ChunkRecord]:
+        """Retrieve top-k chunks for ``query``, optionally restricted by
+        filename AND/OR file type (task 8).
+
+        Either filter may be ``None`` or set to its respective sentinel
+        (``"All files"`` / ``"All types"``) to mean "do not restrict".
+        Both filters are applied as an intersection.
+        """
         if not self.chunk_records:
             return []
         query_vec = self.embedder.encode([query])[0]
         results = self.vector_store.search(query_vec, top_k=max(top_k * 3, top_k))
         chunks = [chunk for chunk, _score in results]
-        if source_filter and source_filter != "All":
-            chunks = [c for c in chunks if c.source_name == source_filter or c.source_type == source_filter.lower()]
+
+        if source_file and source_file != self.ALL_FILES:
+            chunks = [c for c in chunks if c.source_name == source_file]
+        if source_type and source_type != self.ALL_TYPES:
+            wanted = source_type.lower()
+            chunks = [c for c in chunks if c.source_type == wanted]
         return chunks[:top_k]
 
-    def get_summary(self, query_or_topic: str, top_k: int = 6, source_filter: Optional[str] = None) -> Tuple[str, List[ChunkRecord]]:
-        chunks = self.retrieve(query_or_topic, top_k=top_k, source_filter=source_filter)
+    def get_summary(
+        self,
+        query_or_topic: str,
+        top_k: int = 6,
+        source_file: Optional[str] = None,
+        source_type: Optional[str] = None,
+    ) -> Tuple[str, List[ChunkRecord]]:
+        chunks = self.retrieve(
+            query_or_topic, top_k=top_k,
+            source_file=source_file, source_type=source_type,
+        )
         return self.generator.summarise(chunks), chunks
 
-    def get_key_points(self, query_or_topic: str, top_k: int = 6, source_filter: Optional[str] = None) -> Tuple[List[str], List[ChunkRecord]]:
-        chunks = self.retrieve(query_or_topic, top_k=top_k, source_filter=source_filter)
+    def get_key_points(
+        self,
+        query_or_topic: str,
+        top_k: int = 6,
+        source_file: Optional[str] = None,
+        source_type: Optional[str] = None,
+    ) -> Tuple[List[str], List[ChunkRecord]]:
+        chunks = self.retrieve(
+            query_or_topic, top_k=top_k,
+            source_file=source_file, source_type=source_type,
+        )
         return self.generator.key_points(chunks), chunks
 
-    def answer(self, question: str, top_k: int = 5, source_filter: Optional[str] = None) -> Tuple[str, List[ChunkRecord]]:
-        chunks = self.retrieve(question, top_k=top_k, source_filter=source_filter)
+    def answer(
+        self,
+        question: str,
+        top_k: int = 5,
+        source_file: Optional[str] = None,
+        source_type: Optional[str] = None,
+    ) -> Tuple[str, List[ChunkRecord]]:
+        chunks = self.retrieve(
+            question, top_k=top_k,
+            source_file=source_file, source_type=source_type,
+        )
         return self.generator.answer_question(question, chunks), chunks
 
-    def exam_pack(self, topic: str, top_k: int = 6, source_filter: Optional[str] = None, count: int = 5) -> Tuple[List[str], List[str], List[ChunkRecord]]:
-        chunks = self.retrieve(topic, top_k=top_k, source_filter=source_filter)
+    def exam_pack(
+        self,
+        topic: str,
+        top_k: int = 6,
+        source_file: Optional[str] = None,
+        source_type: Optional[str] = None,
+        count: int = 5,
+    ) -> Tuple[List[str], List[str], List[ChunkRecord]]:
+        chunks = self.retrieve(
+            topic, top_k=top_k,
+            source_file=source_file, source_type=source_type,
+        )
         questions = self.generator.generate_exam_questions(chunks, count=count)
         answers = [self.generator.generate_model_answer(q, chunks) for q in questions]
         return questions, answers, chunks
