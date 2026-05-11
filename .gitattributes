@@ -1,0 +1,9 @@
+# Lock line endings for cross-platform launcher scripts.
+# Without this, Windows clones with core.autocrlf=true would rewrite the
+# Mac/Linux launchers to CRLF and bash would fail with "\r: command not found".
+*.command text eol=lf
+*.sh      text eol=lf
+
+# Windows launchers must keep CRLF.
+*.bat     text eol=crlf
+*.cmd     text eol=crlf
