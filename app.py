@@ -6,6 +6,23 @@ from typing import List
 import streamlit as st
 
 from study_assistant import RAGStudyAssistant, ChunkRecord
+from metrics import log_indexing, log_query
+
+
+def _record_query(assistant: RAGStudyAssistant, tab: str, query: str,
+                  start: float, chunks: List[ChunkRecord]) -> None:
+    """Latency + mode + retrieval count for one generation call."""
+    latency_ms = (time.perf_counter() - start) * 1000.0
+    mode = assistant.generator.last_mode or (
+        "llm" if assistant.generator._openai_available else "fallback"
+    )
+    log_query(
+        tab=tab,
+        query=query,
+        mode=mode,
+        latency_ms=latency_ms,
+        chunks_retrieved=len(chunks),
+    )
 
 
 st.set_page_config(
@@ -77,6 +94,7 @@ def main() -> None:
         with st.spinner("Extracting, chunking, embedding, and indexing materials..."):
             stats = assistant.ingest_uploaded_files(uploaded_files or [])
         elapsed = time.perf_counter() - start
+        log_indexing(stats)
         st.success(f"Indexing complete in {elapsed:.2f} seconds.")
         col1, col2, col3 = st.columns(3)
         col1.metric("Source units", stats["source_units"])
@@ -110,6 +128,7 @@ def main() -> None:
         if st.button("Generate summary"):
             start = time.perf_counter()
             summary, chunks = assistant.get_summary(summary_topic, top_k=top_k, source_filter=source_filter)
+            _record_query(assistant, "summary", summary_topic, start, chunks)
             st.write(summary)
             st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
             render_citations(chunks)
@@ -125,6 +144,7 @@ def main() -> None:
         if st.button("Extract key points"):
             start = time.perf_counter()
             points, chunks = assistant.get_key_points(kp_topic, top_k=top_k, source_filter=source_filter)
+            _record_query(assistant, "key_points", kp_topic, start, chunks)
             for i, point in enumerate(points, start=1):
                 st.write(f"{i}. {point}")
             st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
@@ -142,6 +162,7 @@ def main() -> None:
         if st.button("Answer question"):
             start = time.perf_counter()
             answer, chunks = assistant.answer(question, top_k=top_k, source_filter=source_filter)
+            _record_query(assistant, "ask", question, start, chunks)
             st.write(answer)
             st.caption(f"Generated in {time.perf_counter() - start:.2f} seconds")
             render_citations(chunks)
@@ -163,6 +184,7 @@ def main() -> None:
                 source_filter=source_filter,
                 count=question_count,
             )
+            _record_query(assistant, "exam_pack", exam_topic, start, chunks)
             for idx, (q, a) in enumerate(zip(questions, answers), start=1):
                 st.markdown(f"**Question {idx}:** {q}")
                 st.markdown(f"**Model answer {idx}:** {a}")
