@@ -450,11 +450,117 @@ class StudyGenerator:
             self._log_error(self.last_error)
             return None
 
+    # --- Prompt templates (Phase 6 V2) ---------------------------------------
+    # Structured prompts replacing the terse one-line system / user pairs.
+    # The fallback paths below are unchanged; the prompts only affect the
+    # LLM-mode output, which is where the quality lift lands.
+
+    SUMMARY_SYSTEM = (
+        "You are a careful academic study assistant. You produce summaries "
+        "that are faithful to the source material and never invent facts not "
+        "present in the provided context. Your output is structured as "
+        "several connected paragraphs, written in formal but readable "
+        "academic English (UK spelling). You do not include section headers "
+        "or markdown formatting."
+    )
+    SUMMARY_USER_TEMPLATE = (
+        "Below are extracts retrieved from the user's uploaded academic "
+        "materials. Produce a coherent summary of the material in 3-4 "
+        "paragraphs of roughly 80-120 words each. Cover the main themes the "
+        "materials address, name key concepts using the terms the materials "
+        "themselves use, and identify the relationships between concepts "
+        "where the materials make those relationships explicit. If the "
+        "materials disagree on a point, surface the disagreement rather than "
+        "choosing a side. Do not introduce material from outside the "
+        "provided context.\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Begin the summary directly. Do not preface it with phrases like "
+        "\"This summary covers\" or \"In summary\". Start with substance."
+    )
+
+    KEY_POINTS_SYSTEM = (
+        "You are a careful academic study assistant. You extract durable, "
+        "exam-relevant learning points from source material. Each point "
+        "stands on its own as a single declarative sentence that a student "
+        "could memorise and use."
+    )
+    KEY_POINTS_USER_TEMPLATE = (
+        "Extract 6-10 key learning points from the retrieved extracts below. "
+        "Each point should be:\n\n"
+        "- A single sentence of 15-30 words\n"
+        "- A standalone fact, principle, or relationship — not a topic label\n"
+        "- Written in the academic register the source materials use\n"
+        "- Faithful to what the materials actually say\n\n"
+        "Return ONLY the points, one per line, with no numbering, bullets, "
+        "or commentary.\n\n"
+        "Retrieved extracts:\n{evidence}"
+    )
+
+    QUERY_SYSTEM = (
+        "You are a careful academic study assistant. You answer questions "
+        "strictly from the evidence provided. If the evidence does not "
+        "support a confident answer, you say so explicitly rather than "
+        "guessing."
+    )
+    QUERY_USER_TEMPLATE = (
+        "Answer the user's question using ONLY the retrieved extracts below.\n\n"
+        "User question: {question}\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Write your answer as 2-4 paragraphs of formal but readable academic "
+        "English (UK spelling). Do not include section headers. Do not "
+        "invent citation markers — citations will be attached "
+        "programmatically. If the extracts do not adequately support a full "
+        "answer, say plainly that the uploaded materials do not contain "
+        "sufficient detail to answer the question fully, and indicate what "
+        "they do say about it.\n\n"
+        "Begin the answer directly. Start with substance, not preamble."
+    )
+
+    EXAM_QUESTIONS_SYSTEM = (
+        "You are an exam-question writer for an academic course. You write "
+        "questions that test understanding and synthesis, not trivia recall. "
+        "Each question is answerable from the retrieved extracts and is "
+        "pitched at undergraduate final-year level."
+    )
+    EXAM_QUESTIONS_USER_TEMPLATE = (
+        "From the retrieved extracts below, generate {count} exam-style "
+        "questions.\n\n"
+        "Requirements:\n"
+        "- Test understanding, application, or synthesis — not vocabulary\n"
+        "- Vary in style: include at least one 'define and contrast', one "
+        "'explain why', and one 'apply to scenario' if {count} >= 3\n"
+        "- Each must be answerable from the provided extracts (no outside "
+        "knowledge required)\n"
+        "- Final-year undergraduate level\n\n"
+        "Return ONLY the questions, one per line, with no numbering, "
+        "bullets, or commentary.\n\n"
+        "Retrieved extracts:\n{evidence}"
+    )
+
+    MODEL_ANSWER_SYSTEM = (
+        "You are an exam-question writer producing model answers of the "
+        "quality a strong final-year student should produce. Use only the "
+        "evidence supplied. Use UK spelling."
+    )
+    MODEL_ANSWER_USER_TEMPLATE = (
+        "Write a model answer to the exam question below, using ONLY the "
+        "retrieved extracts.\n\n"
+        "Question: {question}\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Answer requirements:\n"
+        "- 120-200 words\n"
+        "- Use the terminology the source materials use\n"
+        "- Reference specific facts and figures from the extracts where "
+        "relevant\n"
+        "- Formal academic English (UK spelling)\n"
+        "- No section headers; no preamble; begin with substance."
+    )
+
     def summarise(self, chunks: List[ChunkRecord], max_points: int = 6) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study assistant. Create a clear, faithful study summary in British English.",
-            f"Summarise the following study material faithfully:\n\n{evidence}",
+            self.SUMMARY_SYSTEM,
+            self.SUMMARY_USER_TEMPLATE.format(evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
@@ -467,8 +573,8 @@ class StudyGenerator:
     def key_points(self, chunks: List[ChunkRecord], max_points: int = 7) -> List[str]:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study assistant. Extract concise key revision points in British English.",
-            f"From this material, extract up to {max_points} key points for revision:\n\n{evidence}",
+            self.KEY_POINTS_SYSTEM,
+            self.KEY_POINTS_USER_TEMPLATE.format(evidence=evidence),
         )
         if llm_text:
             lines = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
@@ -479,8 +585,8 @@ class StudyGenerator:
     def answer_question(self, query: str, chunks: List[ChunkRecord]) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study and research assistant. Answer only from the supplied evidence. Use British English and mention uncertainty if evidence is weak.",
-            f"Question: {query}\n\nEvidence:\n{evidence}\n\nProvide a detailed grounded answer.",
+            self.QUERY_SYSTEM,
+            self.QUERY_USER_TEMPLATE.format(question=query, evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
@@ -494,8 +600,8 @@ class StudyGenerator:
     def generate_exam_questions(self, chunks: List[ChunkRecord], count: int = 5) -> List[str]:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic revision assistant. Generate exam-style study questions in British English.",
-            f"Generate {count} exam-style questions from the following material:\n\n{evidence}",
+            self.EXAM_QUESTIONS_SYSTEM,
+            self.EXAM_QUESTIONS_USER_TEMPLATE.format(count=count, evidence=evidence),
         )
         if llm_text:
             questions = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
@@ -509,8 +615,8 @@ class StudyGenerator:
     def generate_model_answer(self, question: str, chunks: List[ChunkRecord]) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic revision assistant. Write a concise model answer in British English using only the evidence provided.",
-            f"Question: {question}\n\nEvidence:\n{evidence}\n\nWrite a model answer.",
+            self.MODEL_ANSWER_SYSTEM,
+            self.MODEL_ANSWER_USER_TEMPLATE.format(question=question, evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
