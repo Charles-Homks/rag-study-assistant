@@ -84,10 +84,19 @@ if errorlevel 1 (
     echo [WARN] Model pre-download failed - app will download on first use instead.
 )
 
+REM --- .env scaffolding ---
+if not exist ".env" (
+    if exist ".env.example" (
+        echo [INFO] Creating .env from .env.example. Edit it to add your OpenAI key.
+        copy /Y ".env.example" ".env" >nul
+    )
+)
+
 echo.
 echo ============================================================
 echo  Setup complete.
 echo  Double-click start_app.bat to launch the app.
+echo  App will be available at http://localhost:8000
 echo ============================================================
 echo.
 pause

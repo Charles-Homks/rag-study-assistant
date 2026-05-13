@@ -82,10 +82,17 @@ if [ $? -ne 0 ]; then
     echo "[WARN] Model pre-download failed - app will download on first use instead."
 fi
 
+# --- .env scaffolding ---
+if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+    echo "[INFO] Creating .env from .env.example. Edit it to add your OpenAI key."
+    cp .env.example .env
+fi
+
 echo
 echo "============================================================"
 echo " Setup complete."
 echo " Double-click start_app.command to launch the app."
+echo " App will be available at http://localhost:8000"
 echo "============================================================"
 echo
 read -p "Press Enter to close..."
