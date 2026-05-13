@@ -236,6 +236,39 @@ def generate_exam_pack(n_questions: int = Form(default=5)):
         raise HTTPException(500, str(e))
 
 
+# -- API: settings --------------------------------------------------------
+
+@app.post("/api/settings")
+def update_settings(s: SettingsUpdate):
+    """
+    Update runtime settings. Setting any of chunk_size / chunk_overlap /
+    embedding_model invalidates the current index and rebuilds the pipeline.
+    Setting openai_api_key flips the mode badge immediately, no restart.
+    """
+    a = get_assistant()
+    pipeline_changed = False
+    if s.chunk_size is not None:
+        a.chunk_size = s.chunk_size
+        pipeline_changed = True
+    if s.chunk_overlap is not None:
+        a.chunk_overlap = s.chunk_overlap
+        pipeline_changed = True
+    if s.top_k is not None:
+        a.top_k = s.top_k
+    if s.embedding_model is not None and s.embedding_model != a.embedding_model:
+        a.embedding_model = s.embedding_model
+        pipeline_changed = True
+    if s.openai_api_key is not None:
+        # Empty string is allowed and unsets LLM mode.
+        os.environ["OPENAI_API_KEY"] = s.openai_api_key.strip()
+    if s.openai_model is not None:
+        os.environ["OPENAI_MODEL"] = s.openai_model.strip()
+    if pipeline_changed:
+        a.clear_index()
+        a.rebuild_pipeline()
+    return {"index_invalidated": pipeline_changed, "status": get_status()}
+
+
 # -- API: metrics ---------------------------------------------------------
 
 @app.get("/api/metrics")

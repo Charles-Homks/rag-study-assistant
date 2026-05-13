@@ -7,4 +7,5 @@ logs/
 uploads/
 exports/
 .streamlit/secrets.toml
+.env
 .DS_Store

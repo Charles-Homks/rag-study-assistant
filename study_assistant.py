@@ -356,28 +356,48 @@ class StudyGenerator:
     Otherwise it falls back to deterministic evidence-based formatting so the prototype stays runnable.
     """
 
-    def __init__(self, model_name: str = "gpt-4.1-mini"):
+    def __init__(self, model_name: str = "gpt-4o-mini"):
         self.model_name = model_name
-        self._client = None
-        self._openai_available = False
         # Public state for UI introspection (task 1):
         # last_mode is "llm" when the most recent _call_llm produced output, or
         # "fallback" when it could not (no key, init failure, exception, or empty output).
         self.last_mode: Optional[str] = None
         self.last_error: Optional[str] = None
         self._logs_dir = Path("logs")
-        api_key = os.getenv("OPENAI_API_KEY")
-        if api_key:
-            try:
-                from openai import OpenAI  # type: ignore
+        # NOTE: Phase 4 V2 — the OpenAI client and API key are no longer cached
+        # at construction time. Each ``_call_llm`` re-reads ``OPENAI_API_KEY``
+        # so that runtime updates via ``/api/settings`` take effect immediately
+        # without restarting the server.
 
-                self._client = OpenAI(api_key=api_key)
-                self._openai_available = True
-            except Exception as exc:
-                self._client = None
-                self._openai_available = False
-                self.last_error = f"OpenAI client init failed: {exc!r}"
-                self._log_error(self.last_error)
+    @property
+    def _openai_available(self) -> bool:
+        """True iff an OPENAI_API_KEY is currently set in the environment.
+
+        Re-read each access so the /api/status badge reflects the live state
+        after a /api/settings POST without requiring a server restart.
+        """
+        return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+    def _get_openai_client(self):
+        """Returns ``(client, model)`` if a usable key is present, else ``(None, None)``.
+
+        Re-reads the key every call. We deliberately do NOT call
+        ``client.models.list()`` here — the brief suggests it as optional
+        validation, but it adds a network round-trip to every generation,
+        and the real chat.completions call below catches auth failures
+        equivalently while also logging them.
+        """
+        key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not key:
+            return None, None
+        try:
+            from openai import OpenAI  # type: ignore
+            client = OpenAI(api_key=key)
+            model = os.getenv("OPENAI_MODEL", self.model_name)
+            return client, model
+        except Exception as exc:
+            self._log_error(f"client_init_failed: {type(exc).__name__}: {exc}")
+            return None, None
 
     def _log_error(self, message: str) -> None:
         """Append a JSONL line describing an LLM failure. Silent on IO errors."""
@@ -385,7 +405,7 @@ class StudyGenerator:
             self._logs_dir.mkdir(parents=True, exist_ok=True)
             entry = {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "model": self.model_name,
+                "model": os.getenv("OPENAI_MODEL", self.model_name),
                 "error": message,
             }
             with (self._logs_dir / "llm_errors.jsonl").open("a", encoding="utf-8") as fh:
@@ -395,26 +415,33 @@ class StudyGenerator:
             pass
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
-        if not self._openai_available or self._client is None:
+        """Single point of LLM interaction.
+
+        Returns generated text on success, ``None`` on any failure (which
+        signals the caller to use the deterministic fallback). All failures
+        are recorded in ``logs/llm_errors.jsonl`` and on ``self.last_error``.
+        """
+        client, model = self._get_openai_client()
+        if client is None:
             self.last_mode = "fallback"
             return None
         try:
-            response = self._client.responses.create(
-                model=self.model_name,
-                input=[
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.2,
+                temperature=0.3,
+                max_tokens=1500,
             )
-            text = getattr(response, "output_text", None)
+            text = response.choices[0].message.content if response.choices else None
             if text and text.strip():
                 self.last_mode = "llm"
                 self.last_error = None
                 return text
-            # Empty / missing output: treat as fallback, log a soft notice.
             self.last_mode = "fallback"
-            self.last_error = "LLM returned empty output_text"
+            self.last_error = "LLM returned empty content"
             self._log_error(self.last_error)
             return None
         except Exception as exc:
@@ -813,6 +840,17 @@ class StudyAssistant(RAGStudyAssistant):
         self.top_k = top_k
         # Keep the human-facing model identifier (with prefix) for display.
         self.embedding_model = embedding_model
+
+    def rebuild_pipeline(self) -> None:
+        """Re-create the chunker and embedder from the currently held
+        ``chunk_size`` / ``chunk_overlap`` / ``embedding_model`` attributes.
+        Called from ``/api/settings`` after the user changes any of them."""
+        self.chunker = Chunker(chunk_size=self.chunk_size, overlap=self.chunk_overlap)
+        bare_model = (
+            self.embedding_model.split("/")[-1]
+            if "/" in self.embedding_model else self.embedding_model
+        )
+        self.embedder = Embedder(model_name=bare_model)
 
     # --- Helpers used by the V2 generation endpoints --------------------------
 
