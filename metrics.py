@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
@@ -108,3 +108,71 @@ def load_metrics() -> pd.DataFrame:
     if "timestamp" in df.columns:
         df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
     return df
+
+
+# === V2 FastAPI adapter ======================================================
+# The brief V2 main.py constructs ``MetricsLogger()`` at module level and
+# calls ``.log_index``, ``.log_query``, and ``.snapshot``. The class is a thin
+# wrapper around the module-level functions above so persistent JSONL storage
+# and the existing schema are preserved.
+
+class MetricsLogger:
+    """Object-shape wrapper around the existing JSONL metric functions."""
+
+    def log_index(self, file_count: int, elapsed: float, chunk_count: int) -> None:
+        log_indexing({
+            "source_units": file_count,   # one row per file at this layer
+            "chunks": chunk_count,
+            "errors": [],
+            "by_type": {},
+            "elapsed_seconds": float(elapsed),
+        })
+
+    def log_query(self, kind: str, mode: Optional[str], elapsed: float,
+                  citation_count: int) -> None:
+        log_query(
+            tab=kind,
+            query="",
+            mode=mode or "unknown",
+            latency_ms=float(elapsed) * 1000.0,
+            chunks_retrieved=int(citation_count),
+        )
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Return a JSON-safe summary for the /api/metrics endpoint."""
+        df = load_metrics()
+        if df.empty:
+            return {"total_queries": 0, "total_indexed_chunks": 0,
+                    "avg_latency_ms": 0.0, "llm_share_pct": 0.0,
+                    "by_kind": {}, "recent": []}
+
+        queries = df[df["kind"] == "query"].copy() if "kind" in df.columns else df.iloc[0:0]
+        indexing = df[df["kind"] == "indexing"].copy() if "kind" in df.columns else df.iloc[0:0]
+
+        total_queries = int(len(queries))
+        avg_latency = float(queries["latency_ms"].mean()) if total_queries else 0.0
+        llm_share = (float((queries["mode"] == "llm").mean()) * 100.0) if total_queries else 0.0
+        total_chunks_indexed = int(indexing["chunks"].sum()) if not indexing.empty else 0
+
+        by_kind: Dict[str, int] = {}
+        if total_queries and "tab" in queries.columns:
+            by_kind = queries["tab"].value_counts().to_dict()
+
+        recent = []
+        if total_queries:
+            cols = [c for c in ("timestamp", "tab", "mode", "latency_ms",
+                                "chunks_retrieved") if c in queries.columns]
+            for row in queries.sort_values("timestamp", ascending=False).head(20)[cols].itertuples(index=False):
+                rec = dict(zip(cols, row))
+                if "timestamp" in rec and rec["timestamp"] is not None:
+                    rec["timestamp"] = str(rec["timestamp"])
+                recent.append(rec)
+
+        return {
+            "total_queries": total_queries,
+            "total_indexed_chunks": total_chunks_indexed,
+            "avg_latency_ms": round(avg_latency, 1),
+            "llm_share_pct": round(llm_share, 1),
+            "by_kind": by_kind,
+            "recent": recent,
+        }

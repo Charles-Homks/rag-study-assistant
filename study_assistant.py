@@ -719,3 +719,56 @@ class RAGStudyAssistant:
     def available_sources(self) -> List[str]:
         names = sorted({c.source_name for c in self.chunk_records})
         return names
+
+    # -- V2 FastAPI surface ----------------------------------------------------
+    # Phase 1 of the V2 migration only needs the attributes used by /api/status.
+    # Phase 2 adds index_summary / build_index / clear_index. Phase 3 adds the
+    # generate_* / query methods. They live on the StudyAssistant adapter below
+    # so the underlying RAGStudyAssistant stays untouched in shape.
+
+    def index_summary(self) -> Optional[Dict[str, Any]]:
+        """Return a snapshot of the current index, or None if no chunks indexed."""
+        if not self.chunk_records:
+            return None
+        return {
+            "file_count": len(self.available_sources()),
+            "unit_count": len(self.source_records),
+            "chunk_count": len(self.chunk_records),
+            "by_type": self._counts_by_type(),
+        }
+
+
+# === V2 FastAPI adapter ======================================================
+# The brief V2 main.py uses the class name `StudyAssistant` with keyword
+# `chunk_overlap` (not `overlap`) and an explicit `top_k`. This adapter maps
+# the V2 surface onto the existing RAGStudyAssistant without rewriting it.
+
+class StudyAssistant(RAGStudyAssistant):
+    """V2-shape adapter over RAGStudyAssistant.
+
+    The brief's main.py constructs this with chunk_size / chunk_overlap /
+    top_k / embedding_model. The Hugging Face-style prefix
+    (``sentence-transformers/``) is accepted but stripped before being passed
+    to the underlying Embedder, which expects the bare model name.
+    """
+
+    def __init__(
+        self,
+        chunk_size: int = 220,
+        chunk_overlap: int = 40,
+        top_k: int = 5,
+        embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
+    ) -> None:
+        bare_model = embedding_model.split("/")[-1] if "/" in embedding_model else embedding_model
+        super().__init__(
+            chunk_size=chunk_size,
+            overlap=chunk_overlap,
+            embedding_model=bare_model,
+        )
+        # RAGStudyAssistant doesn't keep these as attributes; the V2 API
+        # ``/api/status`` needs them, so we mirror them here.
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
+        self.top_k = top_k
+        # Keep the human-facing model identifier (with prefix) for display.
+        self.embedding_model = embedding_model
