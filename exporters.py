@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from docx import Document

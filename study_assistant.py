@@ -813,3 +813,178 @@ class StudyAssistant(RAGStudyAssistant):
         self.top_k = top_k
         # Keep the human-facing model identifier (with prefix) for display.
         self.embedding_model = embedding_model
+
+    # --- Helpers used by the V2 generation endpoints --------------------------
+
+    @staticmethod
+    def _format_loc(chunk: ChunkRecord) -> str:
+        """Compact location string that matches the UI's sample data
+        (``p. 12``, ``slide 7``, ``§ Hybrid schemes``)."""
+        if chunk.source_type == "pdf":
+            return f"p. {chunk.location}"
+        if chunk.source_type == "pptx":
+            return f"slide {chunk.location}"
+        if chunk.source_type == "docx":
+            return f"§ {chunk.section or chunk.location}"
+        if chunk.source_type in {"csv", "xlsx", "xls"}:
+            return chunk.location
+        if chunk.source_type in {"txt", "md"}:
+            return chunk.section or chunk.location
+        return chunk.location
+
+    def _retrieve_with_scores(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        source_file_filter: Optional[str] = None,
+        source_type_filter: Optional[str] = None,
+    ) -> List[Tuple[ChunkRecord, float]]:
+        """Same retrieval pipeline as ``retrieve`` but keeps the scores so the
+        UI can show ranking, and accepts the V2 keyword names."""
+        if not self.chunk_records:
+            return []
+        k = top_k or self.top_k
+        query_vec = self.embedder.encode([query])[0]
+        results = self.vector_store.search(query_vec, top_k=max(k * 3, k))
+        if source_file_filter and source_file_filter != self.ALL_FILES:
+            results = [(c, s) for c, s in results if c.source_name == source_file_filter]
+        if source_type_filter and source_type_filter != self.ALL_TYPES:
+            wanted = source_type_filter.lower()
+            results = [(c, s) for c, s in results if c.source_type == wanted]
+        return results[:k]
+
+    def _to_citation_list(self, pairs: List[Tuple[ChunkRecord, float]]) -> List[Dict[str, Any]]:
+        seen = set()
+        out: List[Dict[str, Any]] = []
+        for chunk, score in pairs:
+            key = (chunk.source_name, chunk.location)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "file": chunk.source_name,
+                "type": chunk.source_type,
+                "loc": self._format_loc(chunk),
+                "score": round(float(score), 3),
+            })
+        return out
+
+    def _evidence_list(self, pairs: List[Tuple[ChunkRecord, float]],
+                       max_excerpt_chars: int = 320) -> List[Dict[str, str]]:
+        out = []
+        for chunk, _ in pairs:
+            text = chunk.text
+            if len(text) > max_excerpt_chars:
+                text = text[: max_excerpt_chars - 3].rstrip() + "..."
+            out.append({
+                "cite": f"{chunk.source_name}, {self._format_loc(chunk)}",
+                "text": text,
+            })
+        return out
+
+    def _current_mode(self) -> str:
+        """The mode the most recent LLM attempt ended in."""
+        return self.generator.last_mode or (
+            "llm" if self.generator._openai_available else "fallback"
+        )
+
+    # --- V2 generation methods ------------------------------------------------
+    # Each calls into the existing StudyGenerator (which already implements LLM
+    # + deterministic fallback) and then shapes the result to match the React
+    # UI's sample-data contract in static/index.html.
+
+    _CORPUS_OVERVIEW_QUERY = "main concepts arguments and themes covered in the materials"
+
+    def generate_summary(self) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "intro": "", "paragraphs": [], "citations": []}
+        text = self.generator.summarise(chunks)
+        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        intro = paragraphs[0] if paragraphs else ""
+        body = paragraphs[1:] if len(paragraphs) > 1 else []
+        return {
+            "mode": self._current_mode(),
+            "intro": intro,
+            "paragraphs": body if body else paragraphs,
+            "citations": self._to_citation_list(pairs),
+        }
+
+    def generate_key_points(self) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "points": [], "citations": []}
+        points = self.generator.key_points(chunks, max_points=8)
+        return {
+            "mode": self._current_mode(),
+            "points": points,
+            "citations": self._to_citation_list(pairs),
+        }
+
+    def query(
+        self,
+        question: str,
+        top_k: Optional[int] = None,
+        source_file_filter: Optional[str] = None,
+        source_type_filter: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            question,
+            top_k=top_k,
+            source_file_filter=source_file_filter,
+            source_type_filter=source_type_filter,
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {
+                "mode": "fallback",
+                "question": question,
+                "paragraphs": [
+                    "No matching evidence was retrieved for this question. "
+                    "Try broadening the filters, rephrasing the question, "
+                    "or indexing additional materials."
+                ],
+                "citations": [],
+                "evidence": [],
+            }
+        text = self.generator.answer_question(question, chunks)
+        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        return {
+            "mode": self._current_mode(),
+            "question": question,
+            "paragraphs": paragraphs,
+            "citations": self._to_citation_list(pairs),
+            "evidence": self._evidence_list(pairs),
+        }
+
+    def generate_exam_pack(self, n_questions: int = 5) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "questions": []}
+        questions = self.generator.generate_exam_questions(chunks, count=n_questions)
+        # Each model answer needs its own citation slice — for now we attach
+        # the same retrieved-evidence citations to every question, which is
+        # what the deterministic path supports. Phase 6 may improve this.
+        shared_citations = self._to_citation_list(pairs)
+        out_questions = []
+        for q in questions:
+            a = self.generator.generate_model_answer(q, chunks)
+            out_questions.append({
+                "q": q,
+                "a": a,
+                "citations": shared_citations,
+                "cites": len(shared_citations),
+            })
+        return {"mode": self._current_mode(), "questions": out_questions}

@@ -161,4 +161,130 @@ def clear_index():
     a.clear_index()
     return {"cleared": True}
 
+# -- API: generation ------------------------------------------------------
+
+@app.post("/api/summary")
+def generate_summary():
+    """Multi-paragraph summary of the indexed corpus, with citations."""
+    a = get_assistant()
+    t0 = time.time()
+    try:
+        result = a.generate_summary()
+        elapsed = time.time() - t0
+        metrics.log_query(kind="summary", mode=result.get("mode"),
+                          elapsed=elapsed, citation_count=len(result.get("citations", [])))
+        return result
+    except Exception as e:
+        log.exception("Summary generation failed")
+        raise HTTPException(500, str(e))
+
+@app.post("/api/key-points")
+def generate_key_points():
+    """List of key learning points, with citations."""
+    a = get_assistant()
+    t0 = time.time()
+    try:
+        result = a.generate_key_points()
+        elapsed = time.time() - t0
+        metrics.log_query(kind="key_points", mode=result.get("mode"),
+                          elapsed=elapsed, citation_count=len(result.get("citations", [])))
+        return result
+    except Exception as e:
+        log.exception("Key points generation failed")
+        raise HTTPException(500, str(e))
+
+@app.post("/api/query")
+def query(req: QueryRequest):
+    """
+    Grounded answer to a free-text question, with the retrieved evidence
+    chunks returned alongside the answer (the UI expands these in a panel).
+    """
+    a = get_assistant()
+    t0 = time.time()
+    try:
+        result = a.query(
+            question=req.question,
+            top_k=req.top_k,
+            source_file_filter=req.source_file_filter,
+            source_type_filter=req.source_type_filter,
+        )
+        elapsed = time.time() - t0
+        metrics.log_query(kind="qa", mode=result.get("mode"),
+                          elapsed=elapsed, citation_count=len(result.get("citations", [])))
+        return result
+    except Exception as e:
+        log.exception("Query failed")
+        raise HTTPException(500, str(e))
+
+@app.post("/api/exam-pack")
+def generate_exam_pack(n_questions: int = Form(default=5)):
+    """Exam-style questions with model answers."""
+    a = get_assistant()
+    t0 = time.time()
+    try:
+        result = a.generate_exam_pack(n_questions=n_questions)
+        elapsed = time.time() - t0
+        metrics.log_query(
+            kind="exam_pack",
+            mode=result.get("mode"),
+            elapsed=elapsed,
+            citation_count=sum(len(q.get("citations", [])) for q in result.get("questions", [])),
+        )
+        return result
+    except Exception as e:
+        log.exception("Exam pack generation failed")
+        raise HTTPException(500, str(e))
+
+
+# -- API: metrics ---------------------------------------------------------
+
+@app.get("/api/metrics")
+def get_metrics():
+    """Operational telemetry for the Project metrics tab."""
+    return metrics.snapshot()
+
+
+# -- API: exports ---------------------------------------------------------
+EXPORT_DIR = Path(__file__).parent / "exports"
+EXPORT_DIR.mkdir(exist_ok=True)
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+@app.post("/api/export/summary")
+def export_summary():
+    a = get_assistant()
+    result = a.generate_summary()
+    path = EXPORT_DIR / "summary.docx"
+    summary_to_docx(result, str(path))
+    return FileResponse(path, filename="study_summary.docx", media_type=DOCX_MIME)
+
+@app.post("/api/export/key-points")
+def export_key_points():
+    a = get_assistant()
+    result = a.generate_key_points()
+    path = EXPORT_DIR / "key_points.docx"
+    key_points_to_docx(result, str(path))
+    return FileResponse(path, filename="key_points.docx", media_type=DOCX_MIME)
+
+@app.post("/api/export/query")
+def export_query(req: QueryRequest):
+    a = get_assistant()
+    result = a.query(
+        question=req.question,
+        top_k=req.top_k,
+        source_file_filter=req.source_file_filter,
+        source_type_filter=req.source_type_filter,
+    )
+    path = EXPORT_DIR / "answer.docx"
+    qa_to_docx(result, str(path))
+    return FileResponse(path, filename="answer.docx", media_type=DOCX_MIME)
+
+@app.post("/api/export/exam-pack")
+def export_exam_pack(n_questions: int = Form(default=5)):
+    a = get_assistant()
+    result = a.generate_exam_pack(n_questions=n_questions)
+    path = EXPORT_DIR / "exam_pack.docx"
+    exam_pack_to_docx(result, str(path))
+    return FileResponse(path, filename="exam_pack.docx", media_type=DOCX_MIME)
+
+
 # -- Subsequent phases will add more endpoints below this line ------------
