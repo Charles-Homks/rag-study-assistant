@@ -737,6 +737,47 @@ class RAGStudyAssistant:
             "by_type": self._counts_by_type(),
         }
 
+    def build_index(self, file_paths: List[str]) -> Dict[str, Any]:
+        """Index a list of disk paths. Thin wrapper around the existing
+        ``ingest_uploaded_files`` — pure additive, does not rewrite pipeline.
+
+        Returns the shape the FastAPI /api/index endpoint expects:
+            {"chunk_count", "unit_count",
+             "file_chunks": {name: int}, "file_units": {name: int}}
+        """
+        class _PathFile:
+            def __init__(self, name: str, data: bytes) -> None:
+                self.name = name
+                self._data = data
+            def read(self) -> bytes:
+                return self._data
+            def getvalue(self) -> bytes:
+                return self._data
+
+        files: List[_PathFile] = []
+        for p in file_paths:
+            path = Path(p)
+            files.append(_PathFile(path.name, path.read_bytes()))
+        self.ingest_uploaded_files(files)
+        file_units: Dict[str, int] = {}
+        file_chunks: Dict[str, int] = {}
+        for rec in self.source_records:
+            file_units[rec.source_name] = file_units.get(rec.source_name, 0) + 1
+        for chunk in self.chunk_records:
+            file_chunks[chunk.source_name] = file_chunks.get(chunk.source_name, 0) + 1
+        return {
+            "chunk_count": len(self.chunk_records),
+            "unit_count": len(self.source_records),
+            "file_chunks": file_chunks,
+            "file_units": file_units,
+        }
+
+    def clear_index(self) -> None:
+        """Drop all source records, chunks, and the vector store."""
+        self.source_records = []
+        self.chunk_records = []
+        self.vector_store = VectorStore()
+
 
 # === V2 FastAPI adapter ======================================================
 # The brief V2 main.py uses the class name `StudyAssistant` with keyword

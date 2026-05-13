@@ -103,4 +103,62 @@ def get_status():
         "index": a.index_summary() if hasattr(a, "index_summary") else None,
     }
 
+# -- API: file upload + indexing ------------------------------------------
+UPLOAD_DIR = Path(__file__).parent / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+@app.post("/api/upload")
+async def upload_files(files: list[UploadFile] = File(...)):
+    """
+    Receive one or more files. Save to UPLOAD_DIR. Does NOT index them yet —
+    indexing is a separate endpoint so the UI can show file list before indexing
+    starts, matching the React mockup's "Index uploaded materials" button.
+    """
+    saved = []
+    for f in files:
+        ext = Path(f.filename).suffix.lower()
+        if ext not in {".pdf", ".docx", ".pptx", ".csv", ".xlsx", ".xls", ".txt", ".md"}:
+            raise HTTPException(400, f"Unsupported file type: {ext}")
+        dest = UPLOAD_DIR / f.filename
+        with dest.open("wb") as out:
+            out.write(await f.read())
+        saved.append({"name": f.filename, "size": dest.stat().st_size, "type": ext.lstrip(".")})
+    return {"uploaded": saved}
+
+@app.post("/api/index")
+def build_index():
+    """
+    Index everything currently in UPLOAD_DIR. Returns index summary stats
+    that the UI uses to populate the four metric cards (Files / Source units /
+    Chunks / Index time).
+    """
+    a = get_assistant()
+    files = sorted(UPLOAD_DIR.glob("*"))
+    if not files:
+        raise HTTPException(400, "No files to index")
+    t0 = time.time()
+    result = a.build_index([str(f) for f in files])
+    elapsed = time.time() - t0
+    metrics.log_index(file_count=len(files), elapsed=elapsed,
+                      chunk_count=result.get("chunk_count", 0))
+    return {
+        "files": [{"name": f.name, "type": f.suffix.lstrip(".").lower(),
+                   "units": result["file_units"].get(f.name, 0),
+                   "chunks": result["file_chunks"].get(f.name, 0)}
+                  for f in files],
+        "total_files": len(files),
+        "total_units": result.get("unit_count", 0),
+        "total_chunks": result.get("chunk_count", 0),
+        "index_time_seconds": round(elapsed, 2),
+    }
+
+@app.post("/api/clear")
+def clear_index():
+    """Drop all uploaded files and rebuild a fresh empty index."""
+    a = get_assistant()
+    for f in UPLOAD_DIR.glob("*"):
+        f.unlink()
+    a.clear_index()
+    return {"cleared": True}
+
 # -- Subsequent phases will add more endpoints below this line ------------

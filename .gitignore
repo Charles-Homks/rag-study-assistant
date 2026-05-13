@@ -4,5 +4,6 @@ __pycache__/
 .venv/
 venv/
 logs/
+uploads/
 .streamlit/secrets.toml
 .DS_Store
