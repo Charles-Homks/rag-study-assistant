@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 
 from docx import Document
@@ -150,3 +151,92 @@ def sections_for_exam_pack(
         out.append((f"Question {i}", q))
         out.append((f"Model answer {i}", a))
     return out
+
+
+# === V2 FastAPI adapter ======================================================
+# The brief V2 main.py imports four ``*_to_docx`` functions. Each takes the
+# JSON-shaped result dict that a generation endpoint produced, plus an output
+# path, and writes a .docx to disk. They are thin wrappers on top of
+# ``build_docx`` above — no separate document logic.
+
+def _citations_as_chunks_facade(citations):
+    """Adapt a list of citation dicts to objects with a ``.citation()`` method
+    and a ``.text`` attribute, which is what ``build_docx`` expects.
+    Phase 3 result shape: each citation has ``file``, ``type``, ``loc``,
+    ``score`` and optionally ``excerpt``.
+    """
+    class _Stub:
+        def __init__(self, c):
+            self.source_name = c.get("file", "?")
+            self.source_type = c.get("type", "?")
+            self.location = c.get("loc", "")
+            self.text = c.get("excerpt", "") or c.get("text", "")
+        def citation(self) -> str:
+            return f"{self.source_name} — {self.location}".strip(" —")
+    return [_Stub(c) for c in (citations or [])]
+
+
+def _resolve_model(result: dict) -> Optional[str]:
+    if result.get("mode") == "llm":
+        return result.get("model") or "gpt-4o-mini"
+    return None
+
+
+def summary_to_docx(result: dict, path: str) -> str:
+    body = "\n\n".join(result.get("paragraphs") or [])
+    data = build_docx(
+        tab_title="Study summary",
+        query=result.get("query") or "(corpus-wide summary)",
+        sections=sections_for_summary(body),
+        chunks=_citations_as_chunks_facade(result.get("citations")),
+        mode=result.get("mode", "fallback"),
+        model_name=_resolve_model(result),
+    )
+    Path(path).write_bytes(data)
+    return path
+
+
+def key_points_to_docx(result: dict, path: str) -> str:
+    data = build_docx(
+        tab_title="Key points",
+        query=result.get("query") or "(corpus-wide key points)",
+        sections=sections_for_key_points(result.get("points") or []),
+        chunks=_citations_as_chunks_facade(result.get("citations")),
+        mode=result.get("mode", "fallback"),
+        model_name=_resolve_model(result),
+    )
+    Path(path).write_bytes(data)
+    return path
+
+
+def qa_to_docx(result: dict, path: str) -> str:
+    body = "\n\n".join(result.get("paragraphs") or [])
+    data = build_docx(
+        tab_title="Question and answer",
+        query=result.get("question") or result.get("query") or "(question)",
+        sections=sections_for_answer(body),
+        chunks=_citations_as_chunks_facade(result.get("citations")),
+        mode=result.get("mode", "fallback"),
+        model_name=_resolve_model(result),
+    )
+    Path(path).write_bytes(data)
+    return path
+
+
+def exam_pack_to_docx(result: dict, path: str) -> str:
+    questions = [q.get("q", "") for q in (result.get("questions") or [])]
+    answers = [q.get("a", "") for q in (result.get("questions") or [])]
+    # Flatten citations across all exam questions for the evidence section.
+    flat_citations = []
+    for q in (result.get("questions") or []):
+        flat_citations.extend(q.get("citations") or [])
+    data = build_docx(
+        tab_title="Exam pack",
+        query=result.get("query") or "(corpus-wide exam pack)",
+        sections=sections_for_exam_pack(questions, answers),
+        chunks=_citations_as_chunks_facade(flat_citations),
+        mode=result.get("mode", "fallback"),
+        model_name=_resolve_model(result),
+    )
+    Path(path).write_bytes(data)
+    return path

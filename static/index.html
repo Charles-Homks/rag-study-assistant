@@ -1,0 +1,1734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>RAG Study Assistant — FUT Minna</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #1F2024;
+    --bg-2: #25272C;
+    --surface: #2A2D33;
+    --surface-2: #32353C;
+    --border: #3A3D44;
+    --border-strong: #4A4E57;
+    --paper: #FAF8F3;
+    --paper-ink: #2A2620;
+    --paper-soft: #6F665B;
+    --paper-rule: #E5DFD2;
+    --text: #F5F3EE;
+    --text-dim: #B6B0A4;
+    --text-mute: #8A8578;
+    --gold: #D4AF37;
+    --gold-soft: #B89320;
+    --gold-glow: rgba(212,175,55,0.14);
+    --green: #7FB069;
+    --amber: #E8B547;
+    --red: #D85959;
+    --blue: #6FA8C8;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: 'IBM Plex Mono', monospace; }
+  .serif { font-family: 'Fraunces', serif; font-optical-sizing: auto; }
+  button { font-family: inherit; cursor: pointer; }
+  input, textarea, select { font-family: inherit; }
+  ::selection { background: var(--gold); color: #1F2024; }
+
+  /* Custom scrollbar */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #3A3D44; border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4A4E57; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="/static/vendor/react.js"></script>
+<script src="/static/vendor/react-dom.js"></script>
+<script src="/static/vendor/babel.js"></script>
+
+<script type="text/babel" data-presets="env,react">
+const { useState, useMemo, useEffect, useRef } = React;
+
+/* ========================= ICONS ========================= */
+const Icon = ({ d, size = 16, stroke = 1.6, fill = "none" }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke="currentColor"
+       strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+);
+const Icons = {
+  pdf: <Icon d={<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></>}/>,
+  pptx: <Icon d={<><rect x="3" y="4" width="18" height="14" rx="1.5"/><path d="M3 18h18M9 22h6M12 18v4"/></>}/>,
+  docx: <Icon d={<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8 13h8M8 17h6M8 9h2"/></>}/>,
+  csv: <Icon d={<><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 9h18M3 14h18M9 4v16M15 4v16"/></>}/>,
+  txt: <Icon d={<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></>}/>,
+  upload: <Icon d={<><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></>}/>,
+  send: <Icon d={<><path d="M5 12h14M13 6l6 6-6 6"/></>} stroke={1.8} />,
+  copy: <Icon d={<><rect x="9" y="9" width="11" height="11" rx="1.5"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></>}/>,
+  download: <Icon d={<><path d="M12 4v12M6 10l6 6 6-6"/><path d="M4 20h16"/></>}/>,
+  chevron: <Icon d={<polyline points="6 9 12 15 18 9"/>}/>,
+  sparkles: <Icon d={<><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z"/><path d="M19 14l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></>}/>,
+  filter: <Icon d={<polygon points="3 4 21 4 14 12 14 20 10 18 10 12"/>}/>,
+  settings: <Icon d={<><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></>}/>,
+  panelLeft: <Icon d={<><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M9 4v16"/></>}/>,
+  check: <Icon d={<polyline points="20 6 9 17 4 12"/>} stroke={2.2}/>,
+  book: <Icon d={<><path d="M4 4v16a2 2 0 0 0 2 2h14V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2z"/><path d="M8 8h8M8 12h8M8 16h5"/></>}/>,
+  list: <Icon d={<><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></>}/>,
+  question: <Icon d={<><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7"/><path d="M12 17h.01"/></>}/>,
+  exam: <Icon d={<><path d="M9 11l2 2 4-4"/><path d="M21 12c0 5-3.5 9-9 9s-9-4-9-9 3.5-9 9-9c2 0 3.8.6 5.3 1.7"/></>}/>,
+  metrics: <Icon d={<><path d="M3 3v18h18"/><polyline points="7 14 11 9 14 12 20 5"/></>}/>,
+  clock: <Icon d={<><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></>}/>,
+  files: <Icon d={<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></>}/>,
+  layers: <Icon d={<><polygon points="12 2 22 7 12 12 2 7"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></>}/>,
+  hash: <Icon d={<><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></>}/>,
+  search: <Icon d={<><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></>}/>,
+  close: <Icon d={<><path d="M6 6l12 12M18 6 6 18"/></>}/>,
+  page: <Icon d={<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></>} stroke={1.4}/>,
+  slide: <Icon d={<><rect x="3" y="5" width="18" height="12" rx="1"/><path d="M9 21h6"/></>} stroke={1.4}/>,
+  section: <Icon d={<><path d="M4 7h16M4 12h10M4 17h16"/></>} stroke={1.4}/>,
+  chevR: <Icon d={<polyline points="9 6 15 12 9 18"/>}/>,
+  ext: <Icon d={<><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></>}/>,
+  flag: <Icon d={<><path d="M4 22V4"/><path d="M4 4h13l-2 4 2 4H4"/></>}/>,
+};
+
+/* ========================= API CLIENT ========================= */
+const API = (() => {
+  const json = async (path, opts = {}) => {
+    const r = await fetch(path, {
+      headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+      ...opts,
+    });
+    if (!r.ok) {
+      let detail = `${r.status} ${r.statusText}`;
+      try { const j = await r.json(); if (j.detail) detail = j.detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    return r.json();
+  };
+  return {
+    status:         ()              => json("/api/status"),
+    upload:         async (files)   => {
+      const fd = new FormData();
+      Array.from(files).forEach(f => fd.append("files", f));
+      const r = await fetch("/api/upload", { method: "POST", body: fd });
+      if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+      return r.json();
+    },
+    buildIndex:     ()              => json("/api/index",      { method: "POST" }),
+    clearIndex:     ()              => json("/api/clear",      { method: "POST" }),
+    summary:        ()              => json("/api/summary",    { method: "POST" }),
+    keyPoints:      ()              => json("/api/key-points", { method: "POST" }),
+    query:          (question, opts = {}) => json("/api/query", {
+      method: "POST",
+      body: JSON.stringify({ question, ...opts }),
+    }),
+    examPack:       (n = 5)         => {
+      const fd = new FormData();
+      fd.append("n_questions", String(n));
+      return fetch("/api/exam-pack", { method: "POST", body: fd })
+        .then(r => { if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); return r.json(); });
+    },
+    metrics:        ()              => json("/api/metrics"),
+    updateSettings: (s)             => json("/api/settings", { method: "POST", body: JSON.stringify(s) }),
+    downloadDocx:   (kind, payload) => {
+      // POSTs and returns a blob for export endpoints. Triggers a save dialog.
+      const opts = { method: "POST" };
+      if (kind === "query" && payload) {
+        opts.headers = { "Content-Type": "application/json" };
+        opts.body = JSON.stringify(payload);
+      } else if (kind === "exam-pack" && payload && payload.n_questions) {
+        const fd = new FormData();
+        fd.append("n_questions", String(payload.n_questions));
+        opts.body = fd;
+      }
+      return fetch(`/api/export/${kind}`, opts).then(async r => {
+        if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const cd = r.headers.get("content-disposition") || "";
+        const m = cd.match(/filename=\"?([^\";]+)\"?/);
+        a.download = m ? m[1] : `${kind}.docx`;
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+      });
+    },
+  };
+})();
+
+/* ========================= MOCK DATA (kept as placeholders only) =========================
+   The constants below are LEGACY placeholders left in place for visual debugging.
+   The live UI no longer reads from them; all data flows through the API client
+   above. SAMPLE_QUERY is still used as the Ask-input placeholder text. */
+const FILES_INDEX = [
+  { name: "CSC_407_Cryptography_Lecture_05.pdf",  type: "pdf",  units: 28, chunks: 84, color: "#D85959" },
+  { name: "Network_Security_Notes_Wk3.docx",       type: "docx", units: 14, chunks: 41, color: "#6FA8C8" },
+  { name: "Symmetric_vs_Asymmetric.pptx",          type: "pptx", units: 22, chunks: 47, color: "#E8B547" },
+  { name: "AES_Worked_Examples.pdf",               type: "pdf",  units: 18, chunks: 53, color: "#D85959" },
+  { name: "Past_Questions_2021_2024.csv",          type: "csv",  units: 64, chunks: 64, color: "#7FB069" },
+  { name: "Course_Outline_CSC407.txt",             type: "txt",  units:  6, chunks:  9, color: "#B6B0A4" },
+];
+
+const SAMPLE_QUERY = "Explain the difference between symmetric and asymmetric encryption, and when each is appropriate in a secure messaging system.";
+
+const SAMPLE_ANSWER = {
+  paragraphs: [
+    "Symmetric and asymmetric encryption differ chiefly in how the key material is structured and exchanged. Symmetric schemes — such as AES-256 — use a single shared secret for both encryption and decryption, which makes them fast and computationally light, and therefore well suited to encrypting bulk data such as message bodies, file payloads, and stored records.",
+    "Asymmetric schemes such as RSA and elliptic-curve cryptography rely on a mathematically linked public/private key pair. The public key encrypts; only the matching private key decrypts. This solves the key-distribution problem that pure symmetric systems suffer from, but at a substantially higher computational cost — roughly two to three orders of magnitude slower than symmetric ciphers for equivalent payloads.",
+    "In a practical secure messaging system the two are combined. Asymmetric cryptography is used at session setup to authenticate the parties and to exchange a fresh symmetric session key (a hybrid pattern visible in TLS 1.3 and the Signal Protocol). Once that key is in place, the symmetric cipher carries the actual conversation. This gives the strong identity guarantees of public-key cryptography with the throughput of a symmetric cipher.",
+  ],
+  citations: [
+    { file: "CSC_407_Cryptography_Lecture_05.pdf", type: "pdf",  loc: "p. 12",          score: 0.847 },
+    { file: "Symmetric_vs_Asymmetric.pptx",        type: "pptx", loc: "slide 7",        score: 0.821 },
+    { file: "AES_Worked_Examples.pdf",             type: "pdf",  loc: "p. 4",           score: 0.793 },
+    { file: "Network_Security_Notes_Wk3.docx",     type: "docx", loc: "§ Hybrid schemes", score: 0.768 },
+  ],
+  evidence: [
+    {
+      cite: "CSC_407_Cryptography_Lecture_05.pdf, p. 12",
+      text: "A symmetric cipher uses a single shared key K for both the encryption function E_K and the decryption function D_K, so D_K(E_K(m)) = m. The strength of the construction therefore depends entirely on keeping K secret between the legitimate parties — a constraint that becomes operationally hard once the number of communicating parties grows beyond a small group, since n parties require on the order of n² independent keys.",
+    },
+    {
+      cite: "Symmetric_vs_Asymmetric.pptx, slide 7",
+      text: "Asymmetric (public-key) encryption removes the requirement of a pre-shared secret by introducing a key pair (pk, sk). The public component pk is published; the private component sk never leaves the holder. Encryption uses pk; decryption uses sk. RSA, ElGamal, and elliptic-curve variants are the canonical constructions on this slide.",
+    },
+    {
+      cite: "AES_Worked_Examples.pdf, p. 4",
+      text: "Throughput measurements on the same reference hardware show AES-256 in GCM mode encrypting bulk data at roughly 1.4 GB/s, while RSA-2048 encryption of the same payload size runs in the tens of MB/s range. The cost gap is the operational reason real systems prefer hybrid encryption rather than encrypting payloads directly with a public-key cipher.",
+    },
+    {
+      cite: "Network_Security_Notes_Wk3.docx, § Hybrid schemes",
+      text: "In a hybrid scheme the asymmetric component is used only for the short, expensive operations: party authentication and the transport of a freshly generated symmetric session key. Once the session key K is in place, the rest of the channel — message bodies, attachments, control frames — is sealed with a symmetric AEAD construction such as AES-GCM or ChaCha20-Poly1305.",
+    },
+  ],
+};
+
+const KEY_POINTS_SAMPLE = [
+  "Symmetric encryption uses one shared key for both encryption and decryption; the security model collapses if that key leaks to a third party.",
+  "AES-256 is the contemporary default symmetric cipher; in GCM mode it provides confidentiality and integrity in a single primitive.",
+  "Asymmetric encryption introduces a public/private key pair so that two parties who have never met can establish confidentiality.",
+  "RSA strength derives from the integer-factorisation problem; elliptic-curve schemes derive theirs from the discrete-logarithm problem on a curve, with smaller key sizes for equivalent strength.",
+  "Hybrid encryption — asymmetric handshake plus symmetric data channel — is the standard pattern in TLS 1.3, SSH, and end-to-end messaging.",
+  "Key distribution in pure symmetric systems scales as O(n²), which is the operational reason public-key systems exist at all.",
+  "Authenticated encryption (AEAD) is preferred over plain encryption because it binds confidentiality to integrity in a single, tamper-evident primitive.",
+];
+
+const SUMMARY_SAMPLE = {
+  intro: "Lectures 04 and 05 of CSC 407 frame modern cryptography around two complementary primitives — symmetric and asymmetric encryption — and the hybrid schemes that compose them.",
+  paragraphs: [
+    "The materials open with the classical confidentiality goal: given plaintext m, produce a ciphertext c such that an adversary observing c learns nothing useful about m. Symmetric ciphers achieve this efficiently using a shared secret key, with AES-256 in an AEAD mode (GCM, CCM) treated as the contemporary default. The accompanying worked examples on AES focus on round structure, key schedule, and throughput measurements on commodity hardware.",
+    "Asymmetric cryptography is then introduced as the answer to the key-distribution problem inherent in symmetric systems. RSA is presented first for pedagogical reasons — the modular-exponentiation construction is concrete and easy to trace by hand — followed by elliptic-curve cryptography as the modern, smaller-key alternative. The slide deck repeatedly emphasises that asymmetric ciphers are not a faster replacement for symmetric ciphers; they are a different tool with different cost characteristics.",
+    "The materials close with hybrid constructions, which is where exam questions concentrate. The pattern — public-key handshake to establish identity and exchange a session key, symmetric AEAD for the bulk channel — recurs in TLS 1.3, SSH, and the Signal protocol. Students are expected to be able to draw this flow, justify each step, and identify where authenticity, confidentiality, and forward secrecy enter the design.",
+  ],
+  citations: [
+    { file: "CSC_407_Cryptography_Lecture_05.pdf", type: "pdf",  loc: "p. 3-14",  score: 0.81 },
+    { file: "Symmetric_vs_Asymmetric.pptx",        type: "pptx", loc: "slide 4-9", score: 0.78 },
+    { file: "AES_Worked_Examples.pdf",             type: "pdf",  loc: "p. 1-9",   score: 0.74 },
+  ],
+};
+
+const EXAM_PACK_SAMPLE = [
+  {
+    q: "Define symmetric encryption and asymmetric encryption, and explain the key-distribution problem that motivates the existence of asymmetric schemes.",
+    a: "Symmetric encryption uses a single shared key K such that D_K(E_K(m)) = m for both legitimate parties. Asymmetric encryption uses a mathematically linked key pair (pk, sk): pk is published and used for encryption, sk is held privately and used for decryption. The key-distribution problem is the operational difficulty of getting K to both parties confidentially before any communication occurs; in a network of n parties this requires on the order of n² independent shared keys, which does not scale. Asymmetric encryption removes the pre-shared-secret requirement and is therefore the standard mechanism by which two parties who have never met can bootstrap a confidential channel.",
+    cites: 3,
+  },
+  {
+    q: "Justify, with reference to throughput, why production systems do not encrypt large payloads directly with RSA-2048 even though it is technically possible.",
+    a: "Reference benchmarks in the lecture material put AES-256-GCM at roughly 1.4 GB/s on commodity hardware, while RSA-2048 encryption of the same payload size operates in the tens of MB/s range — roughly two orders of magnitude slower. For any payload larger than a few hundred bytes the cost is prohibitive. RSA is therefore confined to the short, expensive operations of authenticating peers and transporting a fresh symmetric key; the bulk channel is always carried by a symmetric AEAD cipher.",
+    cites: 2,
+  },
+  {
+    q: "Describe the hybrid encryption pattern used in TLS 1.3 and explain which security property each component contributes.",
+    a: "TLS 1.3 begins with an ephemeral Diffie–Hellman exchange (asymmetric) that produces a fresh shared secret without revealing it to a passive observer; this contributes confidentiality and forward secrecy. Server (and optionally client) certificates carry public keys signed by a trusted CA, used to authenticate identity. From the shared secret a symmetric session key is derived via HKDF, and the rest of the conversation — handshake completion, application data, alerts — is sealed with an AEAD cipher such as AES-GCM or ChaCha20-Poly1305, which contributes both confidentiality and integrity for the bulk traffic.",
+    cites: 4,
+  },
+];
+
+/* ========================= UI PRIMITIVES ========================= */
+const Pill = ({ tone = "neutral", children, icon }) => {
+  const tones = {
+    neutral:{ bg: "rgba(245,243,238,0.06)", fg: "var(--text-dim)", bd: "var(--border)" },
+    gold:   { bg: "var(--gold-glow)",        fg: "var(--gold)",     bd: "rgba(212,175,55,0.35)" },
+    green:  { bg: "rgba(127,176,105,0.12)",  fg: "var(--green)",    bd: "rgba(127,176,105,0.35)" },
+    amber:  { bg: "rgba(232,181,71,0.12)",   fg: "var(--amber)",    bd: "rgba(232,181,71,0.35)" },
+    red:    { bg: "rgba(216,89,89,0.12)",    fg: "var(--red)",      bd: "rgba(216,89,89,0.35)" },
+  }[tone];
+  return (
+    <span style={{
+      display:"inline-flex", alignItems:"center", gap:6,
+      padding:"4px 10px", border:`1px solid ${tones.bd}`, background:tones.bg, color:tones.fg,
+      fontSize:12, letterSpacing:".02em", lineHeight:1, fontWeight:500,
+    }}>
+      {icon}{children}
+    </span>
+  );
+};
+
+const ModeBadge = ({ mode, model }) => {
+  const isLLM = mode === "llm";
+  return (
+    <div style={{
+      display:"flex", alignItems:"center", gap:10,
+      padding:"8px 14px",
+      background: isLLM ? "rgba(127,176,105,0.10)" : "rgba(232,181,71,0.10)",
+      border: `1px solid ${isLLM ? "rgba(127,176,105,0.45)" : "rgba(232,181,71,0.45)"}`,
+      color: isLLM ? "var(--green)" : "var(--amber)",
+      whiteSpace:"nowrap", flexShrink:0,
+    }}>
+      <span style={{
+        width:8, height:8, borderRadius:8,
+        background: isLLM ? "var(--green)" : "var(--amber)",
+        boxShadow: `0 0 0 4px ${isLLM ? "rgba(127,176,105,0.18)" : "rgba(232,181,71,0.18)"}`,
+        animation: isLLM ? "pulse 2s ease-in-out infinite" : "none",
+      }}/>
+      <span style={{ fontSize:13, fontWeight:600, letterSpacing:".01em" }}>
+        {isLLM ? "LLM mode" : "Fallback mode"}
+      </span>
+      <span style={{ width:1, height:14, background:"currentColor", opacity:.35 }}/>
+      <span className="mono" style={{ fontSize:12, opacity:.85 }}>
+        {isLLM ? model : "deterministic"}
+      </span>
+    </div>
+  );
+};
+
+const SectionLabel = ({ children, hint }) => (
+  <div style={{ display:"flex", alignItems:"baseline", gap:12, marginBottom:14 }}>
+    <div style={{
+      fontSize:11, letterSpacing:".18em", color:"var(--gold)", fontWeight:600,
+      textTransform:"uppercase",
+    }}>{children}</div>
+    {hint && <div style={{ fontSize:13, color:"var(--text-mute)" }}>{hint}</div>}
+  </div>
+);
+
+const Slider = ({ label, value, min, max, step = 1, suffix, onChange }) => {
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <div style={{ marginBottom:18 }}>
+      <div style={{ display:"flex", justifyContent:"space-between", marginBottom:8 }}>
+        <span style={{ fontSize:13, color:"var(--text-dim)" }}>{label}</span>
+        <span className="mono" style={{ fontSize:13, color:"var(--gold)", fontWeight:600 }}>
+          {value}{suffix && ` ${suffix}`}
+        </span>
+      </div>
+      <div style={{ position:"relative", height:24, display:"flex", alignItems:"center" }}>
+        <div style={{
+          position:"absolute", left:0, right:0, height:3,
+          background:"var(--border)",
+        }}/>
+        <div style={{
+          position:"absolute", left:0, width:`${pct}%`, height:3,
+          background:"var(--gold)",
+        }}/>
+        <div style={{
+          position:"absolute", left:`calc(${pct}% - 7px)`, width:14, height:14,
+          background:"var(--gold)", borderRadius:14,
+          border:"3px solid var(--bg-2)",
+        }}/>
+        <input type="range" min={min} max={max} step={step} value={value}
+          onChange={(e)=>onChange(Number(e.target.value))}
+          style={{ position:"absolute", inset:0, opacity:0, cursor:"pointer", margin:0 }}/>
+      </div>
+    </div>
+  );
+};
+
+/* ========================= TOP BAR ========================= */
+const TopBar = ({ mode, model, onOpenSettings }) => (
+  <header style={{
+    display:"flex", alignItems:"center", justifyContent:"space-between",
+    padding:"18px 32px",
+    borderBottom:"1px solid var(--border)",
+    background:"var(--bg)",
+    position:"sticky", top:0, zIndex:30,
+  }}>
+    <div style={{ display:"flex", alignItems:"center", gap:18 }}>
+      <div style={{
+        width:36, height:36, display:"grid", placeItems:"center",
+        border:"1.5px solid var(--gold)", color:"var(--gold)",
+      }}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M4 5v14a2 2 0 0 0 2 2h14V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2z"/>
+          <path d="M8 8h8M8 12h8M8 16h5"/>
+        </svg>
+      </div>
+      <div>
+        <div className="serif" style={{ fontSize:22, fontWeight:600, letterSpacing:"-0.01em", lineHeight:1.1 }}>
+          RAG Study & Research Assistant
+        </div>
+        <div style={{ fontSize:12, color:"var(--text-mute)", marginTop:2, letterSpacing:".02em" }}>
+          Federal University of Technology, Minna · CSC Final Year Project · 2026
+        </div>
+      </div>
+    </div>
+    <div style={{ display:"flex", alignItems:"center", gap:14, flexShrink:0 }}>
+      <button onClick={onOpenSettings}
+        title="Open settings panel (configure OpenAI key and indexing parameters)"
+        style={{
+          background:"transparent", border:"1px solid var(--border)",
+          color:"var(--text-mute)", padding:"7px 11px", fontSize:12, letterSpacing:".05em",
+          textTransform:"uppercase", whiteSpace:"nowrap", flexShrink:0,
+          cursor:"pointer",
+        }}>
+        Switch
+      </button>
+      <ModeBadge mode={mode} model={model}/>
+    </div>
+  </header>
+);
+
+/* ========================= SIDEBAR ========================= */
+const Sidebar = ({ open, setOpen, settings, setSettings, onApply, applying }) => {
+  const fmts = [
+    { ext: "PDF",   icon: Icons.pdf },
+    { ext: "DOCX",  icon: Icons.docx },
+    { ext: "PPTX",  icon: Icons.pptx },
+    { ext: "CSV / XLSX", icon: Icons.csv },
+    { ext: "TXT / MD",   icon: Icons.txt },
+  ];
+  return (
+    <aside style={{
+      width: open ? 320 : 0,
+      flex:`0 0 ${open ? 320 : 0}px`,
+      borderRight: open ? "1px solid var(--border)" : "none",
+      background:"var(--bg-2)",
+      transition:"all .3s ease",
+      overflow:"hidden",
+      position:"relative",
+    }}>
+      <div style={{ padding:"24px 24px 32px", width:320 }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:24 }}>
+          <div style={{ display:"flex", alignItems:"center", gap:8, color:"var(--text)" }}>
+            {Icons.settings}
+            <span style={{ fontSize:14, fontWeight:600 }}>Index settings</span>
+          </div>
+          <button onClick={()=>setOpen(false)}
+            style={{ background:"transparent", border:"none", color:"var(--text-mute)", padding:4, display:"grid", placeItems:"center" }}>
+            {Icons.close}
+          </button>
+        </div>
+
+        <Slider label="Chunk size"   value={settings.chunkSize} min={120} max={450} step={20} suffix="words"
+          onChange={(v)=>setSettings(s=>({...s, chunkSize:v}))}/>
+        <Slider label="Chunk overlap" value={settings.overlap}   min={20}  max={120} step={10} suffix="words"
+          onChange={(v)=>setSettings(s=>({...s, overlap:v}))}/>
+        <Slider label="Top-k retrieval" value={settings.topK}    min={2}   max={10}
+          onChange={(v)=>setSettings(s=>({...s, topK:v}))}/>
+
+        <div style={{ marginTop:8, marginBottom:20 }}>
+          <div style={{ fontSize:13, color:"var(--text-dim)", marginBottom:8 }}>Embedding model</div>
+          <input value={settings.embed}
+            onChange={(e)=>setSettings(s=>({...s, embed:e.target.value}))}
+            className="mono"
+            style={{
+              width:"100%", padding:"9px 12px",
+              background:"var(--surface)", border:"1px solid var(--border)",
+              color:"var(--text)", fontSize:13, outline:"none",
+            }}/>
+        </div>
+
+        <div style={{
+          padding:"12px 14px", border:"1px solid rgba(232,181,71,0.3)",
+          background:"rgba(232,181,71,0.06)",
+          color:"var(--amber)", fontSize:12, lineHeight:1.5,
+          marginBottom:16,
+        }}>
+          <strong style={{ fontWeight:600 }}>Heads up.</strong> Changing chunk size, overlap, or model resets the index. Re-upload after adjusting.
+        </div>
+
+        <button onClick={onApply} disabled={applying}
+          style={{
+            width:"100%", padding:"11px 14px",
+            background: applying ? "var(--surface-2)" : "var(--gold)",
+            color: applying ? "var(--text-mute)" : "var(--bg)",
+            border:"none", fontSize:13, fontWeight:600, letterSpacing:".05em",
+            textTransform:"uppercase", marginBottom:24,
+            cursor: applying ? "wait" : "pointer",
+          }}>
+          {applying ? "Applying…" : "Apply settings"}
+        </button>
+
+        <div style={{ borderTop:"1px solid var(--border)", paddingTop:20 }}>
+          <div style={{ fontSize:11, letterSpacing:".18em", color:"var(--gold)", fontWeight:600, textTransform:"uppercase", marginBottom:12 }}>
+            Supported formats
+          </div>
+          <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+            {fmts.map(f => (
+              <div key={f.ext} style={{ display:"flex", alignItems:"center", gap:10, color:"var(--text-dim)", fontSize:13 }}>
+                <span style={{ color:"var(--text-mute)" }}>{f.icon}</span>
+                {f.ext}
+              </div>
+            ))}
+          </div>
+          <div style={{ marginTop:14, fontSize:11, color:"var(--text-mute)", lineHeight:1.5 }}>
+            HTML web pages and OCR for scanned images are planned but limited in this build.
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+};
+
+/* ========================= UPLOAD + METRICS ========================= */
+const UploadZone = ({ files, onFiles, indexing, onClear }) => {
+  const [drag, setDrag] = useState(false);
+  const inputRef = useRef(null);
+  const handle = (fileList) => {
+    if (!fileList || !fileList.length) return;
+    if (onFiles) onFiles(fileList);
+  };
+  return (
+    <div
+      onDragOver={(e)=>{ e.preventDefault(); setDrag(true); }}
+      onDragLeave={()=>setDrag(false)}
+      onDrop={(e)=>{ e.preventDefault(); setDrag(false); handle(e.dataTransfer.files); }}
+      style={{
+        border:`1.5px dashed ${drag ? "var(--gold)" : "var(--border-strong)"}`,
+        background: drag ? "var(--gold-glow)" : "var(--surface)",
+        padding:"28px 32px",
+        display:"flex", alignItems:"center", justifyContent:"space-between",
+        gap:32, transition:"all .15s ease",
+      }}>
+      <input ref={inputRef} type="file" multiple
+        accept=".pdf,.docx,.pptx,.csv,.xlsx,.xls,.txt,.md"
+        style={{ display:"none" }}
+        onChange={(e)=>{ handle(e.target.files); e.target.value = ""; }}
+      />
+      <div style={{ display:"flex", alignItems:"center", gap:20 }}>
+        <div style={{
+          width:52, height:52, display:"grid", placeItems:"center",
+          background:"var(--surface-2)", color:"var(--gold)",
+          border:"1px solid var(--border)",
+        }}>
+          <Icon size={22} d={<><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></>}/>
+        </div>
+        <div>
+          <div className="serif" style={{ fontSize:18, fontWeight:600, marginBottom:4 }}>
+            {indexing ? "Indexing in progress…" : "Drop academic materials here"}
+          </div>
+          <div style={{ fontSize:13, color:"var(--text-mute)" }}>
+            or <span onClick={()=>inputRef.current?.click()}
+              style={{ color:"var(--gold)", textDecoration:"underline", cursor:"pointer" }}>browse files</span>
+            <span style={{ margin:"0 10px", color:"var(--border-strong)" }}>·</span>
+            PDF, DOCX, PPTX, CSV, XLSX, TXT, MD
+          </div>
+        </div>
+      </div>
+      <div style={{ display:"flex", gap:8, flexWrap:"wrap", maxWidth:380, justifyContent:"flex-end", alignItems:"center" }}>
+        {files.slice(0,4).map((f, i) => (
+          <FileChip key={f.name + i} file={f}/>
+        ))}
+        {files.length > 4 && (
+          <span style={{
+            padding:"6px 10px", border:"1px solid var(--border)", color:"var(--text-mute)",
+            fontSize:12, alignSelf:"center",
+          }}>+{files.length - 4} more</span>
+        )}
+        {files.length > 0 && onClear && (
+          <button onClick={onClear} title="Drop index and uploaded files"
+            style={{
+              padding:"6px 10px", border:"1px solid var(--border)",
+              color:"var(--text-mute)", background:"transparent",
+              fontSize:11, letterSpacing:".05em", textTransform:"uppercase",
+              cursor:"pointer",
+            }}>Clear</button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const TYPE_COLORS = {
+  pdf:  "#D85959",
+  docx: "#6FA8C8",
+  pptx: "#E8B547",
+  csv:  "#7FB069",
+  xlsx: "#7FB069",
+  xls:  "#7FB069",
+  txt:  "#B6B0A4",
+  md:   "#B6B0A4",
+};
+
+const FileChip = ({ file }) => (
+  <div style={{
+    display:"inline-flex", alignItems:"center", gap:7,
+    padding:"6px 10px", background:"var(--bg-2)", border:"1px solid var(--border)",
+    fontSize:12, color:"var(--text-dim)", maxWidth:200,
+  }}>
+    <span style={{ color: file.color || TYPE_COLORS[file.type] || "var(--text-mute)" }}>
+      {Icons[file.type] || Icons.txt}
+    </span>
+    <span style={{ overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{file.name}</span>
+  </div>
+);
+
+const Metric = ({ icon, label, value, sub }) => (
+  <div style={{
+    flex:1, padding:"22px 24px",
+    background:"var(--surface)", border:"1px solid var(--border)",
+  }}>
+    <div style={{ display:"flex", alignItems:"center", gap:8, color:"var(--text-mute)", fontSize:11, letterSpacing:".15em", textTransform:"uppercase", marginBottom:10 }}>
+      <span style={{ color:"var(--gold)" }}>{icon}</span>
+      {label}
+    </div>
+    <div className="serif" style={{ fontSize:38, fontWeight:500, letterSpacing:"-0.02em", lineHeight:1, color:"var(--text)" }}>
+      {value}
+    </div>
+    {sub && <div style={{ fontSize:12, color:"var(--text-mute)", marginTop:8 }}>{sub}</div>}
+  </div>
+);
+
+/* ========================= FILTER ROW ========================= */
+const FilterSelect = ({ label, value, options, onChange, icon }) => {
+  return (
+    <div style={{ flex:1, position:"relative" }}>
+      <div style={{ fontSize:11, letterSpacing:".15em", color:"var(--text-mute)", textTransform:"uppercase", marginBottom:8, fontWeight:600 }}>
+        {label}
+      </div>
+      <div style={{
+        display:"flex", alignItems:"center", gap:10,
+        padding:"11px 14px",
+        background:"var(--surface)", border:"1px solid var(--border)",
+        cursor:"pointer", position:"relative",
+      }}>
+        <span style={{ color:"var(--gold)" }}>{icon}</span>
+        <select value={value} onChange={(e)=>onChange(e.target.value)}
+          style={{
+            flex:1, background:"transparent", border:"none", color:"var(--text)",
+            fontSize:14, outline:"none", appearance:"none", cursor:"pointer",
+          }}>
+          {options.map(o => <option key={o} value={o} style={{ background:"var(--surface)" }}>{o}</option>)}
+        </select>
+        <span style={{ color:"var(--text-mute)" }}>{Icons.chevron}</span>
+      </div>
+    </div>
+  );
+};
+
+/* ========================= TABS ========================= */
+const TABS = [
+  { id:"summary",  label:"Study summary",  icon: Icons.book },
+  { id:"keypts",   label:"Key points",     icon: Icons.list },
+  { id:"ask",      label:"Ask question",   icon: Icons.question },
+  { id:"exam",     label:"Exam pack",      icon: Icons.exam },
+  { id:"metrics",  label:"Project metrics",icon: Icons.metrics },
+];
+
+const TabBar = ({ active, setActive }) => (
+  <div style={{
+    display:"flex", gap:0,
+    borderBottom:"1px solid var(--border)",
+  }}>
+    {TABS.map(t => {
+      const isActive = active === t.id;
+      return (
+        <button key={t.id} onClick={()=>setActive(t.id)}
+          style={{
+            background:"transparent", border:"none",
+            padding:"15px 22px",
+            display:"flex", alignItems:"center", gap:10,
+            color: isActive ? "var(--gold)" : "var(--text-mute)",
+            borderBottom: isActive ? "2px solid var(--gold)" : "2px solid transparent",
+            marginBottom:-1,
+            fontSize:14, fontWeight: isActive ? 600 : 500,
+            letterSpacing:".01em",
+            transition:"color .15s ease",
+          }}>
+          {t.icon}
+          {t.label}
+        </button>
+      );
+    })}
+  </div>
+);
+
+/* ========================= CITATION PILL ========================= */
+const CitePill = ({ c, idx, onClick, active }) => {
+  const typeIcon = c.type === "pdf" ? Icons.page : c.type === "pptx" ? Icons.slide : Icons.section;
+  const typeLabel = c.type.toUpperCase();
+  return (
+    <button onClick={onClick}
+      style={{
+        display:"inline-flex", alignItems:"center", gap:9,
+        padding:"7px 12px 7px 9px",
+        background: active ? "var(--gold-glow)" : "var(--surface-2)",
+        border:`1px solid ${active ? "rgba(212,175,55,0.55)" : "var(--border)"}`,
+        color: active ? "var(--gold)" : "var(--text-dim)",
+        fontSize:12,
+        textAlign:"left",
+        transition:"all .15s",
+        cursor:"pointer",
+      }}>
+      <span style={{
+        display:"inline-flex", alignItems:"center", justifyContent:"center",
+        width:18, height:18,
+        background: active ? "var(--gold)" : "var(--bg-2)",
+        color: active ? "var(--bg)" : "var(--gold)",
+        fontSize:10, fontWeight:700,
+      }}>{idx + 1}</span>
+      <span style={{ color:"var(--text-mute)" }}>{typeIcon}</span>
+      <span style={{ fontWeight:500, color: active ? "var(--gold)" : "var(--text)" }}>{c.file}</span>
+      <span className="mono" style={{ color:"var(--text-mute)", fontSize:11 }}>{c.loc}</span>
+    </button>
+  );
+};
+
+/* ========================= EVIDENCE ACCORDION ========================= */
+const EvidenceAccordion = ({ items, focusIdx }) => {
+  const [open, setOpen] = useState(focusIdx ?? 0);
+  useEffect(()=>{ if (focusIdx !== null && focusIdx !== undefined) setOpen(focusIdx); }, [focusIdx]);
+  return (
+    <div style={{ border:"1px solid var(--border)", background:"var(--surface)" }}>
+      <div style={{
+        padding:"14px 18px",
+        borderBottom:"1px solid var(--border)",
+        display:"flex", alignItems:"center", gap:10,
+      }}>
+        <span style={{ color:"var(--gold)" }}>{Icons.layers}</span>
+        <span style={{ fontSize:13, fontWeight:600, letterSpacing:".02em" }}>Supporting evidence</span>
+        <span style={{ fontSize:11, color:"var(--text-mute)", letterSpacing:".05em" }}>
+          {items.length} chunks retrieved · cosine similarity
+        </span>
+      </div>
+      {items.map((ev, i) => {
+        const isOpen = open === i;
+        return (
+          <div key={i} style={{ borderBottom: i < items.length - 1 ? "1px solid var(--border)" : "none" }}>
+            <button onClick={()=>setOpen(isOpen ? -1 : i)}
+              style={{
+                width:"100%", display:"flex", alignItems:"center", gap:14,
+                padding:"14px 18px", background:"transparent", border:"none",
+                color:"var(--text)", textAlign:"left",
+              }}>
+              <span style={{
+                width:20, height:20, display:"grid", placeItems:"center",
+                background:"var(--bg-2)", color:"var(--gold)",
+                fontSize:11, fontWeight:700,
+              }}>{i+1}</span>
+              <span className="mono" style={{ flex:1, fontSize:12, color:"var(--text-dim)" }}>{ev.cite}</span>
+              <span style={{ color:"var(--text-mute)", transform: isOpen ? "rotate(180deg)" : "none", transition:"transform .15s" }}>
+                {Icons.chevron}
+              </span>
+            </button>
+            {isOpen && (
+              <div style={{ padding:"4px 18px 22px 52px" }}>
+                <div style={{
+                  background:"var(--paper)", color:"var(--paper-ink)",
+                  padding:"18px 22px",
+                  fontSize:14, lineHeight:1.65,
+                  fontFamily:"'Fraunces', serif",
+                  borderLeft:"3px solid var(--gold)",
+                }}>
+                  {ev.text}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+/* ========================= ANSWER CARD ========================= */
+const AnswerCard = ({ title, children, citations, onCiteClick, activeCite, footnote, onCopy, onExport }) => (
+  <div style={{ background:"var(--surface)", border:"1px solid var(--border)" }}>
+    <div style={{
+      padding:"16px 24px", borderBottom:"1px solid var(--border)",
+      display:"flex", alignItems:"center", justifyContent:"space-between",
+    }}>
+      <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+        <span style={{ color:"var(--gold)" }}>{Icons.sparkles}</span>
+        <span style={{ fontSize:13, fontWeight:600, letterSpacing:".02em" }}>{title}</span>
+      </div>
+      <div style={{ display:"flex", gap:8 }}>
+        <ToolbarBtn icon={Icons.copy} onClick={onCopy}>Copy</ToolbarBtn>
+        <ToolbarBtn icon={Icons.download} primary onClick={onExport}>Export .docx</ToolbarBtn>
+      </div>
+    </div>
+    <div style={{ padding:"26px 28px" }}>
+      {children}
+    </div>
+    {citations && (
+      <div style={{ padding:"18px 24px 20px", borderTop:"1px solid var(--border)" }}>
+        <div style={{
+          fontSize:11, letterSpacing:".15em", color:"var(--text-mute)",
+          textTransform:"uppercase", marginBottom:12, fontWeight:600,
+        }}>
+          Source-aware citations · {citations.length}
+        </div>
+        <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+          {citations.map((c, i) => (
+            <CitePill key={i} c={c} idx={i}
+              active={activeCite === i}
+              onClick={()=>onCiteClick && onCiteClick(i)}/>
+          ))}
+        </div>
+        {footnote && (
+          <div style={{ fontSize:11, color:"var(--text-mute)", marginTop:14, fontStyle:"italic" }}>
+            {footnote}
+          </div>
+        )}
+      </div>
+    )}
+  </div>
+);
+
+const ToolbarBtn = ({ icon, children, primary, onClick }) => (
+  <button onClick={onClick}
+    style={{
+      display:"inline-flex", alignItems:"center", gap:7,
+      padding:"7px 14px",
+      background: primary ? "var(--gold)" : "transparent",
+      color: primary ? "var(--bg)" : "var(--text-dim)",
+      border:`1px solid ${primary ? "var(--gold)" : "var(--border)"}`,
+      fontSize:12, fontWeight: primary ? 600 : 500,
+      letterSpacing:".02em",
+    }}>
+    {icon}{children}
+  </button>
+);
+
+/* ========================= INPUT BLOCK ========================= */
+const QueryInput = ({ value, onChange, onGenerate, placeholder, label, multiline = true, generating, ctaLabel = "Ask" }) => (
+  <div style={{ marginBottom:24 }}>
+    <SectionLabel>{label}</SectionLabel>
+    <div style={{
+      background:"var(--surface)", border:"1px solid var(--border)",
+      padding:"4px 4px 4px 20px",
+      display:"flex", alignItems:"flex-start", gap:12,
+    }}>
+      {multiline ? (
+        <textarea value={value} onChange={(e)=>onChange(e.target.value)} placeholder={placeholder}
+          rows={3}
+          style={{
+            flex:1, background:"transparent", border:"none", color:"var(--text)",
+            fontSize:15, lineHeight:1.55, padding:"14px 0", resize:"vertical",
+            outline:"none", fontFamily:"inherit", minHeight:60,
+          }}/>
+      ) : (
+        <input value={value} onChange={(e)=>onChange(e.target.value)} placeholder={placeholder}
+          style={{
+            flex:1, background:"transparent", border:"none", color:"var(--text)",
+            fontSize:15, padding:"14px 0", outline:"none",
+          }}/>
+      )}
+      <button onClick={onGenerate} disabled={generating}
+        style={{
+          margin:"4px",
+          background: generating ? "var(--surface-2)" : "var(--gold)",
+          color: generating ? "var(--text-mute)" : "var(--bg)",
+          border:"none", padding:"12px 20px",
+          fontSize:13, fontWeight:600, letterSpacing:".03em",
+          display:"inline-flex", alignItems:"center", gap:8,
+          alignSelf:"flex-start",
+          cursor: generating ? "wait" : "pointer",
+        }}>
+        {generating ? "Generating…" : <>{ctaLabel}{Icons.send}</>}
+      </button>
+    </div>
+  </div>
+);
+
+/* ========================= TAB CONTENTS ========================= */
+
+const AskTab = ({ result, generating, onGenerate, onExport, indexReady }) => {
+  const [query, setQuery] = useState("");
+  const [activeCite, setActiveCite] = useState(null);
+  return (
+    <div>
+      <QueryInput
+        label="Grounded question"
+        value={query}
+        onChange={setQuery}
+        placeholder={SAMPLE_QUERY}
+        onGenerate={()=>onGenerate(query)}
+        generating={generating}
+        ctaLabel="Answer"
+      />
+      {!indexReady && !result && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Upload and index materials in section 1 before asking a question.
+        </div>
+      )}
+      {indexReady && !result && !generating && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Enter a question above and click <span style={{ color:"var(--gold)" }}>Answer</span> to retrieve a grounded response.
+        </div>
+      )}
+      {result && (
+        <>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
+            <div style={{ display:"flex", gap:14, alignItems:"center" }}>
+              <Pill tone={result.mode === "llm" ? "green" : "amber"}
+                icon={<span style={{display:"inline-block", width:6, height:6, borderRadius:6, background: result.mode === "llm" ? "var(--green)" : "var(--amber)"}}/>}>
+                {result.mode === "llm" ? "LLM generated" : "Fallback"}
+              </Pill>
+              <span style={{ fontSize:12, color:"var(--text-mute)" }}>
+                {(result.citations || []).length} citations · {(result.evidence || []).length} chunks retrieved
+              </span>
+            </div>
+          </div>
+
+          <AnswerCard title="Grounded answer"
+            citations={result.citations}
+            onCiteClick={setActiveCite}
+            activeCite={activeCite}
+            onCopy={()=>navigator.clipboard.writeText((result.paragraphs||[]).join("\n\n"))}
+            onExport={()=>onExport(query || result.question)}
+            footnote="Verify against cited locations before quoting in coursework. Generation is grounded but not infallible.">
+            <div style={{ fontSize:15, lineHeight:1.7, color:"var(--text)" }}>
+              {(result.paragraphs || []).map((p, i) => (
+                <p key={i} style={{ margin:"0 0 16px" }}>
+                  {p}
+                  {(result.citations || []).length > 0 && i < (result.citations || []).length && (
+                    <sup style={{
+                      color:"var(--gold)", fontWeight:600, fontSize:11,
+                      marginLeft:4, cursor:"pointer",
+                    }} onClick={()=>setActiveCite(i)}>
+                      {" "}[{i + 1}]
+                    </sup>
+                  )}
+                </p>
+              ))}
+            </div>
+          </AnswerCard>
+
+          {result.evidence && result.evidence.length > 0 && (
+            <div style={{ marginTop:20 }}>
+              <EvidenceAccordion items={result.evidence} focusIdx={activeCite}/>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+const SummaryTab = ({ result, generating, onGenerate, onExport, indexReady }) => {
+  // Topic is not currently used by the backend (corpus-wide summary),
+  // but kept for visual fidelity with the design.
+  const [topic, setTopic] = useState("");
+  return (
+    <div>
+      <QueryInput label="Topic for study summary" value={topic} onChange={setTopic}
+        multiline={false} placeholder="e.g. Hybrid encryption schemes and their use in TLS"
+        onGenerate={()=>onGenerate()} generating={generating} ctaLabel="Summarise"/>
+      {!indexReady && !result && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Upload and index materials in section 1 before generating a summary.
+        </div>
+      )}
+      {indexReady && !result && !generating && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Click <span style={{ color:"var(--gold)" }}>Summarise</span> to generate a corpus-wide summary.
+        </div>
+      )}
+      {result && (
+        <>
+          <div style={{ marginBottom:12 }}>
+            <Pill tone={result.mode === "llm" ? "green" : "amber"}
+              icon={<span style={{display:"inline-block", width:6, height:6, borderRadius:6, background: result.mode === "llm" ? "var(--green)" : "var(--amber)"}}/>}>
+              {result.mode === "llm" ? "LLM generated" : "Fallback"}
+            </Pill>
+          </div>
+          <AnswerCard title="Study summary"
+            citations={result.citations}
+            onCopy={()=>navigator.clipboard.writeText([result.intro, ...(result.paragraphs||[])].filter(Boolean).join("\n\n"))}
+            onExport={onExport}>
+            <div style={{ fontSize:15, lineHeight:1.7 }}>
+              {result.intro && (
+                <div style={{
+                  paddingLeft:16, borderLeft:"2px solid var(--gold)",
+                  fontFamily:"'Fraunces', serif", fontSize:18, fontStyle:"italic",
+                  color:"var(--text)", marginBottom:22, lineHeight:1.5,
+                }}>
+                  {result.intro}
+                </div>
+              )}
+              {(result.paragraphs || []).map((p, i) => (
+                <p key={i} style={{ margin:"0 0 16px", color:"var(--text-dim)" }}>{p}</p>
+              ))}
+            </div>
+          </AnswerCard>
+        </>
+      )}
+    </div>
+  );
+};
+
+const KeyPointsTab = ({ result, generating, onGenerate, onExport, indexReady }) => {
+  const [topic, setTopic] = useState("");
+  const points = result?.points || [];
+  return (
+    <div>
+      <QueryInput label="Focus for key points" value={topic} onChange={setTopic}
+        multiline={false} placeholder="e.g. Network security exam revision"
+        onGenerate={()=>onGenerate()} generating={generating} ctaLabel="Extract"/>
+      {!indexReady && !result && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Upload and index materials in section 1 before extracting key points.
+        </div>
+      )}
+      {indexReady && !result && !generating && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Click <span style={{ color:"var(--gold)" }}>Extract</span> to pull key revision points from the corpus.
+        </div>
+      )}
+      {result && (
+        <>
+          <div style={{ marginBottom:12 }}>
+            <Pill tone={result.mode === "llm" ? "green" : "amber"}
+              icon={<span style={{display:"inline-block", width:6, height:6, borderRadius:6, background: result.mode === "llm" ? "var(--green)" : "var(--amber)"}}/>}>
+              {result.mode === "llm" ? "LLM generated" : "Fallback"}
+            </Pill>
+          </div>
+          <AnswerCard title="Key revision points"
+            citations={result.citations}
+            onCopy={()=>navigator.clipboard.writeText(points.map((p,i)=>`${i+1}. ${p}`).join("\n"))}
+            onExport={onExport}>
+            <ol style={{ margin:0, padding:0, listStyle:"none" }}>
+              {points.map((kp, i) => (
+                <li key={i} style={{
+                  display:"flex", alignItems:"flex-start", gap:18,
+                  padding:"14px 0",
+                  borderBottom: i < points.length - 1 ? "1px solid var(--border)" : "none",
+                }}>
+                  <span className="serif" style={{
+                    fontSize:22, color:"var(--gold)", fontWeight:600, minWidth:32, lineHeight:1,
+                    paddingTop:2,
+                  }}>{String(i+1).padStart(2,"0")}</span>
+                  <span style={{ fontSize:15, lineHeight:1.6, color:"var(--text)" }}>{kp}</span>
+                </li>
+              ))}
+            </ol>
+          </AnswerCard>
+        </>
+      )}
+    </div>
+  );
+};
+
+const ExamTab = ({ result, generating, onGenerate, onExport, indexReady, count, setCount }) => {
+  const [topic, setTopic] = useState("");
+  const [openQ, setOpenQ] = useState(0);
+  const questions = result?.questions || [];
+  return (
+    <div>
+      <QueryInput label="Topic for exam pack" value={topic} onChange={setTopic}
+        multiline={false} placeholder="e.g. cryptography revision focus areas"
+        onGenerate={()=>onGenerate()} generating={generating} ctaLabel="Generate pack"/>
+      <div style={{
+        display:"flex", alignItems:"center", gap:18,
+        padding:"14px 20px",
+        background:"var(--surface)", border:"1px solid var(--border)",
+        marginBottom:20,
+      }}>
+        <span style={{ fontSize:13, color:"var(--text-dim)", flex:"0 0 auto" }}>Number of questions</span>
+        <div style={{ flex:1 }}>
+          <Slider label="" value={count} min={3} max={8} onChange={setCount}/>
+        </div>
+        <span className="mono" style={{ color:"var(--gold)", fontWeight:600, fontSize:14 }}>{count}</span>
+      </div>
+
+      {!indexReady && !result && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Upload and index materials in section 1 before generating an exam pack.
+        </div>
+      )}
+      {indexReady && !result && !generating && (
+        <div style={{ padding:"32px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Click <span style={{ color:"var(--gold)" }}>Generate pack</span> to produce exam-style questions with model answers.
+        </div>
+      )}
+
+      {result && (
+        <div style={{ background:"var(--surface)", border:"1px solid var(--border)" }}>
+          <div style={{ padding:"16px 24px", borderBottom:"1px solid var(--border)", display:"flex", justifyContent:"space-between" }}>
+            <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+              <span style={{ color:"var(--gold)" }}>{Icons.sparkles}</span>
+              <span style={{ fontSize:13, fontWeight:600 }}>Exam-style pack</span>
+              <span style={{ fontSize:12, color:"var(--text-mute)" }}>
+                {questions.length} questions · {result.mode === "llm" ? "LLM" : "Fallback"} mode
+              </span>
+            </div>
+            <div style={{ display:"flex", gap:8 }}>
+              <ToolbarBtn icon={Icons.copy}
+                onClick={()=>navigator.clipboard.writeText(questions.map((q,i)=>`Q${i+1}. ${q.q}\n\n${q.a}`).join("\n\n---\n\n"))}>Copy</ToolbarBtn>
+              <ToolbarBtn icon={Icons.download} primary onClick={onExport}>Export .docx</ToolbarBtn>
+            </div>
+          </div>
+          {questions.map((item, i) => {
+            const isOpen = openQ === i;
+            return (
+              <div key={i} style={{ borderBottom: i < questions.length - 1 ? "1px solid var(--border)" : "none" }}>
+                <button onClick={()=>setOpenQ(isOpen ? -1 : i)}
+                  style={{
+                    width:"100%", padding:"18px 24px",
+                    display:"flex", alignItems:"flex-start", gap:18,
+                    background:"transparent", border:"none", textAlign:"left",
+                    color:"var(--text)", cursor:"pointer",
+                  }}>
+                  <span className="serif" style={{ fontSize:24, fontWeight:600, color:"var(--gold)", lineHeight:1, minWidth:36 }}>
+                    Q{i+1}
+                  </span>
+                  <span style={{ flex:1, fontSize:15, lineHeight:1.55 }}>{item.q}</span>
+                  <span style={{
+                    fontSize:11, color:"var(--text-mute)", letterSpacing:".05em",
+                    textTransform:"uppercase", marginTop:6, marginRight:12,
+                  }}>{item.cites || (item.citations || []).length} cites</span>
+                  <span style={{ color:"var(--text-mute)", marginTop:4, transform: isOpen ? "rotate(180deg)" : "none", transition:"transform .15s" }}>
+                    {Icons.chevron}
+                  </span>
+                </button>
+                {isOpen && (
+                  <div style={{ padding:"0 24px 24px 78px" }}>
+                    <div style={{
+                      padding:"18px 22px",
+                      background:"var(--paper)", color:"var(--paper-ink)",
+                      borderLeft:"3px solid var(--gold)",
+                      fontFamily:"'Fraunces', serif", fontSize:14.5, lineHeight:1.65,
+                    }}>
+                      <div style={{ fontSize:11, letterSpacing:".18em", color:"var(--paper-soft)", textTransform:"uppercase", fontWeight:600, marginBottom:10, fontFamily:"'IBM Plex Sans', sans-serif" }}>
+                        Model answer
+                      </div>
+                      {item.a}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ========================= METRICS TAB ========================= */
+const LineChart = ({ title, unit, data, color, accent }) => {
+  const w = 560, h = 180, pad = { l: 40, r: 16, t: 16, b: 28 };
+  const xs = data.map((_,i)=>i);
+  const ys = data.map(d=>d.v);
+  const yMax = Math.max(...ys) * 1.2;
+  const yMin = 0;
+  const xMap = (i) => pad.l + (i/(xs.length-1)) * (w - pad.l - pad.r);
+  const yMap = (v) => pad.t + (1 - (v - yMin)/(yMax - yMin)) * (h - pad.t - pad.b);
+  const path = data.map((d,i)=>`${i===0?"M":"L"}${xMap(i)} ${yMap(d.v)}`).join(" ");
+  const area = `${path} L ${xMap(xs.length-1)} ${h-pad.b} L ${xMap(0)} ${h-pad.b} Z`;
+  const yTicks = [0, yMax/2, yMax];
+  return (
+    <div style={{ background:"var(--surface)", border:"1px solid var(--border)", padding:"20px 22px" }}>
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginBottom:14 }}>
+        <div>
+          <div style={{ fontSize:11, letterSpacing:".15em", color:"var(--text-mute)", textTransform:"uppercase", fontWeight:600, marginBottom:6 }}>
+            {title}
+          </div>
+          <div className="serif" style={{ fontSize:24, fontWeight:600, letterSpacing:"-0.01em" }}>
+            {data[data.length-1].v.toFixed(unit === "s" ? 2 : 0)}<span style={{ color:"var(--text-mute)", fontSize:14, marginLeft:4, fontWeight:400 }}>{unit}</span>
+          </div>
+        </div>
+        <Pill tone={accent}>last 14 days</Pill>
+      </div>
+      <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display:"block" }}>
+        <defs>
+          <linearGradient id={`g-${title}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.25"/>
+            <stop offset="100%" stopColor={color} stopOpacity="0"/>
+          </linearGradient>
+        </defs>
+        {yTicks.map((t,i)=>(
+          <g key={i}>
+            <line x1={pad.l} x2={w-pad.r} y1={yMap(t)} y2={yMap(t)} stroke="var(--border)" strokeDasharray="2 4"/>
+            <text x={pad.l-8} y={yMap(t)+3} fill="var(--text-mute)" fontSize="10" textAnchor="end" fontFamily="IBM Plex Mono">
+              {t.toFixed(unit==="s"?1:0)}
+            </text>
+          </g>
+        ))}
+        <path d={area} fill={`url(#g-${title})`}/>
+        <path d={path} fill="none" stroke={color} strokeWidth="1.8"/>
+        {data.map((d,i)=>(
+          <circle key={i} cx={xMap(i)} cy={yMap(d.v)} r="2.5" fill={color}/>
+        ))}
+        {data.map((d,i)=>i % 2 === 0 ? (
+          <text key={`t-${i}`} x={xMap(i)} y={h-pad.b+16} fill="var(--text-mute)" fontSize="10"
+                textAnchor="middle" fontFamily="IBM Plex Mono">{d.label}</text>
+        ) : null)}
+      </svg>
+    </div>
+  );
+};
+
+const MetricsTab = ({ data, status, indexStats }) => {
+  if (!data) {
+    return (
+      <div>
+        <SectionLabel hint="Live telemetry from the FastAPI backend.">Project metrics</SectionLabel>
+        <div style={{ padding:"40px", border:"1px dashed var(--border)", color:"var(--text-mute)", textAlign:"center", fontSize:13 }}>
+          Loading metrics…
+        </div>
+      </div>
+    );
+  }
+
+  const latency = (data.latency_trend && data.latency_trend.length > 0) ? data.latency_trend : [{label:"—", v:0},{label:"—", v:0}];
+  const queries = (data.queries_per_day && data.queries_per_day.length > 0) ? data.queries_per_day : [{label:"—", v:0},{label:"—", v:0}];
+  const dist = data.mode_distribution || { llm: 0, fallback: 0 };
+  const distData = [
+    { mode: `LLM (${status?.model || "gpt-4o-mini"})`, val: dist.llm || 0, color: "var(--green)" },
+    { mode: "Fallback (deterministic)",                 val: dist.fallback || 0, color: "var(--amber)" },
+  ];
+  const total = Math.max(distData.reduce((a,b)=>a+b.val,0), 1);
+
+  const settings = status?.settings || {};
+  const byKind = data.by_kind || {};
+  const byKindStr = Object.entries(byKind).map(([k,v])=>`${k}:${v}`).join(" · ") || "—";
+
+  const dataframe = [
+    ["Files indexed",     String(indexStats?.files ?? 0),    indexStats?.files ? `Currently held in memory` : "Upload to populate"],
+    ["Source units",      String(indexStats?.units ?? 0),    "Pages, slides, sections, rows"],
+    ["Chunks created",    String(indexStats?.chunks ?? 0),   `Chunk ${settings.chunk_size || "—"}w · overlap ${settings.chunk_overlap || "—"}w`],
+    ["Embedding model",   String(settings.embedding_model || "—").split("/").pop(), "Bare model name"],
+    ["Avg index time",    `${indexStats?.indexTime ?? 0} s`, "Most recent indexing run"],
+    ["Avg query latency", `${(data.avg_latency_ms/1000).toFixed(2)} s`, "End-to-end (retrieval + gen)"],
+    ["Top-k used",        String(settings.top_k || "—"),     "Cosine similarity · FAISS IndexFlatIP"],
+    ["LLM mode share",    `${data.llm_share_pct.toFixed(1)} %`, `${dist.llm || 0} of ${data.total_queries || 0} queries · ${byKindStr}`],
+  ];
+
+  return (
+    <div>
+      <SectionLabel hint="Live telemetry from the FastAPI backend.">Project metrics</SectionLabel>
+
+      <div style={{
+        background:"var(--surface)", border:"1px solid var(--border)",
+        marginBottom:24,
+      }}>
+        <div style={{ padding:"14px 20px", borderBottom:"1px solid var(--border)", display:"flex", justifyContent:"space-between", alignItems:"center" }}>
+          <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+            <span style={{ color:"var(--gold)" }}>{Icons.flag}</span>
+            <span style={{ fontSize:13, fontWeight:600 }}>Aggregated session statistics</span>
+          </div>
+          <Pill tone="neutral">{data.total_queries} queries logged</Pill>
+        </div>
+        <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13 }}>
+          <thead>
+            <tr style={{ background:"var(--bg-2)" }}>
+              <th style={th}>Metric</th>
+              <th style={th}>Value</th>
+              <th style={th}>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dataframe.map(([m,v,n], i) => (
+              <tr key={i} style={{ borderTop:"1px solid var(--border)" }}>
+                <td style={td}>{m}</td>
+                <td style={{...td, color:"var(--gold)", fontFamily:"'IBM Plex Mono', monospace", fontWeight:600 }}>{v}</td>
+                <td style={{...td, color:"var(--text-mute)" }}>{n}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:20, marginBottom:20 }}>
+        <LineChart title="Query latency (s)" unit="s" data={latency} color="#D4AF37" accent="gold"/>
+        <LineChart title="Queries per day" unit="" data={queries} color="#7FB069" accent="green"/>
+      </div>
+
+      <div style={{ background:"var(--surface)", border:"1px solid var(--border)", padding:"22px 24px" }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"baseline", marginBottom:18 }}>
+          <div>
+            <div style={{ fontSize:11, letterSpacing:".15em", color:"var(--text-mute)", textTransform:"uppercase", fontWeight:600, marginBottom:6 }}>
+              Generation mode distribution
+            </div>
+            <div className="serif" style={{ fontSize:24, fontWeight:600, letterSpacing:"-0.01em" }}>
+              {distData.reduce((a,b)=>a+b.val,0)} <span style={{ color:"var(--text-mute)", fontSize:14, marginLeft:4, fontWeight:400 }}>queries total</span>
+            </div>
+          </div>
+          <Pill tone={status?.mode === "llm" ? "green" : "amber"}>
+            current mode: {status?.mode || "fallback"}
+          </Pill>
+        </div>
+        <div style={{ display:"flex", height:30, marginBottom:12, border:"1px solid var(--border)" }}>
+          {distData.map(d=>(
+            <div key={d.mode} style={{
+              width:`${(d.val/total)*100}%`,
+              background: d.color, opacity:.85,
+            }}/>
+          ))}
+        </div>
+        <div style={{ display:"flex", gap:24 }}>
+          {distData.map(d=>(
+            <div key={d.mode} style={{ display:"flex", alignItems:"center", gap:9 }}>
+              <span style={{ width:10, height:10, background:d.color }}/>
+              <span style={{ fontSize:12, color:"var(--text-dim)" }}>{d.mode}</span>
+              <span className="mono" style={{ fontSize:12, color:"var(--text)", fontWeight:600 }}>
+                {d.val} <span style={{ color:"var(--text-mute)", fontWeight:400 }}>({((d.val/total)*100).toFixed(1)}%)</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const th = {
+  textAlign:"left", padding:"10px 20px", fontSize:11,
+  color:"var(--text-mute)", letterSpacing:".15em", textTransform:"uppercase",
+  fontWeight:600,
+};
+const td = { padding:"12px 20px", color:"var(--text)" };
+
+/* ========================= SETTINGS MODAL ========================= */
+// Pop-up panel for changing the OpenAI API key + model at runtime.
+// Wired to /api/settings; flips the mode badge immediately without a restart.
+const SettingsModal = ({ open, onClose, status, onSave }) => {
+  const [key, setKey]   = useState("");
+  const [model, setModel] = useState("gpt-4o-mini");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg]   = useState("");
+
+  useEffect(() => {
+    if (open) {
+      // Don't pre-fill the actual key (it's masked anyway on the server).
+      setKey("");
+      setModel(status?.model && status.model !== "deterministic" ? status.model : "gpt-4o-mini");
+      setMsg("");
+    }
+  }, [open, status]);
+
+  if (!open) return null;
+
+  const save = async () => {
+    setBusy(true); setMsg("");
+    try {
+      const payload = { openai_model: model };
+      if (key.trim()) payload.openai_api_key = key.trim();
+      await onSave(payload);
+      setMsg("Saved. Mode badge will update on next status refresh.");
+    } catch (e) {
+      setMsg(`Error: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearKey = async () => {
+    setBusy(true); setMsg("");
+    try {
+      await onSave({ openai_api_key: "" });
+      setKey("");
+      setMsg("Key cleared. Now running in fallback mode.");
+    } catch (e) {
+      setMsg(`Error: ${e.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div onClick={onClose}
+      style={{
+        position:"fixed", inset:0, background:"rgba(0,0,0,0.55)",
+        display:"flex", alignItems:"center", justifyContent:"center", zIndex:100,
+      }}>
+      <div onClick={(e)=>e.stopPropagation()}
+        style={{
+          width: 460, maxWidth:"calc(100vw - 40px)",
+          background:"var(--surface)", border:"1px solid var(--border)",
+          padding:"24px 26px",
+        }}>
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:18 }}>
+          <div className="serif" style={{ fontSize:18, fontWeight:600 }}>Generator settings</div>
+          <button onClick={onClose}
+            style={{ background:"transparent", border:"none", color:"var(--text-mute)", padding:4, cursor:"pointer" }}>
+            {Icons.close}
+          </button>
+        </div>
+
+        <div style={{ fontSize:13, color:"var(--text-mute)", lineHeight:1.55, marginBottom:18 }}>
+          Paste your OpenAI API key to enable LLM mode. The key is held in process
+          memory only — it is not written to disk. Clear at any time to fall back
+          to deterministic mode.
+        </div>
+
+        <div style={{ fontSize:12, color:"var(--text-dim)", marginBottom:6, letterSpacing:".02em" }}>OpenAI API key</div>
+        <input value={key} onChange={(e)=>setKey(e.target.value)}
+          type="password" placeholder="sk-..."
+          className="mono"
+          style={{
+            width:"100%", padding:"10px 12px", marginBottom:14,
+            background:"var(--bg)", border:"1px solid var(--border)",
+            color:"var(--text)", fontSize:13, outline:"none",
+          }}/>
+
+        <div style={{ fontSize:12, color:"var(--text-dim)", marginBottom:6, letterSpacing:".02em" }}>Model</div>
+        <input value={model} onChange={(e)=>setModel(e.target.value)}
+          className="mono"
+          style={{
+            width:"100%", padding:"10px 12px", marginBottom:18,
+            background:"var(--bg)", border:"1px solid var(--border)",
+            color:"var(--text)", fontSize:13, outline:"none",
+          }}/>
+
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", gap:10 }}>
+          <button onClick={clearKey} disabled={busy}
+            style={{
+              padding:"9px 14px", background:"transparent",
+              border:"1px solid var(--border)", color:"var(--text-mute)",
+              fontSize:12, letterSpacing:".05em", textTransform:"uppercase",
+              cursor: busy ? "wait" : "pointer",
+            }}>
+            Clear key
+          </button>
+          <div style={{ display:"flex", gap:8 }}>
+            <button onClick={onClose} disabled={busy}
+              style={{
+                padding:"9px 16px", background:"transparent",
+                border:"1px solid var(--border)", color:"var(--text-dim)",
+                fontSize:12, letterSpacing:".05em", textTransform:"uppercase",
+                cursor: busy ? "wait" : "pointer",
+              }}>
+              Cancel
+            </button>
+            <button onClick={save} disabled={busy}
+              style={{
+                padding:"9px 18px", background: busy ? "var(--surface-2)" : "var(--gold)",
+                border:"none", color: busy ? "var(--text-mute)" : "var(--bg)",
+                fontSize:12, fontWeight:600, letterSpacing:".05em", textTransform:"uppercase",
+                cursor: busy ? "wait" : "pointer",
+              }}>
+              {busy ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+
+        {msg && (
+          <div style={{ marginTop:14, fontSize:12, color: msg.startsWith("Error") ? "var(--red)" : "var(--green)" }}>
+            {msg}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+/* ========================= APP ========================= */
+const App = () => {
+  // ---- Status (LLM/Fallback mode and current settings from the API) -------
+  const [status, setStatus] = useState({
+    mode: "fallback", model: "deterministic",
+    settings: { chunk_size: 220, chunk_overlap: 40, top_k: 5,
+                embedding_model: "sentence-transformers/all-MiniLM-L6-v2" },
+    index: null,
+  });
+
+  // ---- UI state ------------------------------------------------------------
+  const [sidebar, setSidebar] = useState(false);
+  const [activeTab, setActiveTab] = useState("ask");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sourceFile, setSourceFile] = useState("All files");
+  const [sourceType, setSourceType] = useState("All types");
+  const [error, setError] = useState(null);
+
+  // ---- Index state ---------------------------------------------------------
+  const [files, setFiles] = useState([]);                 // [{name,type,units,chunks}]
+  const [indexStats, setIndexStats] = useState({ files:0, units:0, chunks:0, indexTime:0 });
+  const [indexing, setIndexing] = useState(false);
+
+  // ---- Sidebar local settings (only sent to API on Apply) -----------------
+  const [localSettings, setLocalSettings] = useState({
+    chunkSize: 220, overlap: 40, topK: 5,
+    embed: "sentence-transformers/all-MiniLM-L6-v2",
+  });
+  const [applying, setApplying] = useState(false);
+
+  // ---- Per-tab results ----------------------------------------------------
+  const [askResult, setAskResult]               = useState(null);
+  const [askGenerating, setAskGenerating]       = useState(false);
+  const [summaryResult, setSummaryResult]       = useState(null);
+  const [summaryGenerating, setSummaryGenerating] = useState(false);
+  const [keyPointsResult, setKeyPointsResult]   = useState(null);
+  const [keyPointsGenerating, setKeyPointsGenerating] = useState(false);
+  const [examResult, setExamResult]             = useState(null);
+  const [examGenerating, setExamGenerating]     = useState(false);
+  const [examCount, setExamCount]               = useState(5);
+  const [metricsData, setMetricsData]           = useState(null);
+
+  // ---- Helpers ------------------------------------------------------------
+  const dropResults = () => {
+    setAskResult(null); setSummaryResult(null);
+    setKeyPointsResult(null); setExamResult(null);
+  };
+
+  const refreshStatus = async () => {
+    try {
+      const s = await API.status();
+      setStatus(s);
+      setLocalSettings({
+        chunkSize: s.settings.chunk_size,
+        overlap:   s.settings.chunk_overlap,
+        topK:      s.settings.top_k,
+        embed:     s.settings.embedding_model,
+      });
+    } catch (e) { setError(e.message); }
+  };
+
+  useEffect(() => { refreshStatus(); }, []);
+
+  // ---- File upload + indexing ---------------------------------------------
+  const handleUpload = async (fileList) => {
+    setIndexing(true); setError(null);
+    try {
+      await API.upload(fileList);
+      const r = await API.buildIndex();
+      setFiles(r.files);
+      setIndexStats({
+        files:     r.total_files,
+        units:     r.total_units,
+        chunks:    r.total_chunks,
+        indexTime: r.index_time_seconds,
+      });
+      dropResults();
+      await refreshStatus();
+    } catch (e) { setError(e.message); }
+    finally     { setIndexing(false); }
+  };
+
+  const handleClear = async () => {
+    setError(null);
+    try {
+      await API.clearIndex();
+      setFiles([]);
+      setIndexStats({ files:0, units:0, chunks:0, indexTime:0 });
+      dropResults();
+      await refreshStatus();
+    } catch (e) { setError(e.message); }
+  };
+
+  // ---- Settings (sidebar Apply + modal save) ------------------------------
+  const applySettings = async (payload) => {
+    const r = await API.updateSettings(payload);
+    setStatus(r.status);
+    if (r.index_invalidated) {
+      setFiles([]);
+      setIndexStats({ files:0, units:0, chunks:0, indexTime:0 });
+      dropResults();
+    }
+    setLocalSettings({
+      chunkSize: r.status.settings.chunk_size,
+      overlap:   r.status.settings.chunk_overlap,
+      topK:      r.status.settings.top_k,
+      embed:     r.status.settings.embedding_model,
+    });
+    return r;
+  };
+
+  const applySidebarSettings = async () => {
+    setApplying(true); setError(null);
+    try {
+      await applySettings({
+        chunk_size:      localSettings.chunkSize,
+        chunk_overlap:   localSettings.overlap,
+        top_k:           localSettings.topK,
+        embedding_model: localSettings.embed,
+      });
+    } catch (e) { setError(e.message); }
+    finally     { setApplying(false); }
+  };
+
+  // ---- Generation handlers -------------------------------------------------
+  const buildQueryOpts = () => {
+    const opts = {};
+    if (sourceFile !== "All files") opts.source_file_filter = sourceFile;
+    if (sourceType !== "All types") opts.source_type_filter = sourceType;
+    if (localSettings.topK)         opts.top_k              = localSettings.topK;
+    return opts;
+  };
+
+  const genAsk = async (q) => {
+    if (!q || !q.trim()) { setError("Type a question first."); return; }
+    setAskGenerating(true); setError(null);
+    try { setAskResult(await API.query(q, buildQueryOpts())); }
+    catch (e) { setError(e.message); }
+    finally   { setAskGenerating(false); await refreshStatus(); }
+  };
+
+  const genSummary = async () => {
+    setSummaryGenerating(true); setError(null);
+    try { setSummaryResult(await API.summary()); }
+    catch (e) { setError(e.message); }
+    finally   { setSummaryGenerating(false); await refreshStatus(); }
+  };
+
+  const genKeyPoints = async () => {
+    setKeyPointsGenerating(true); setError(null);
+    try { setKeyPointsResult(await API.keyPoints()); }
+    catch (e) { setError(e.message); }
+    finally   { setKeyPointsGenerating(false); await refreshStatus(); }
+  };
+
+  const genExam = async () => {
+    setExamGenerating(true); setError(null);
+    try { setExamResult(await API.examPack(examCount)); }
+    catch (e) { setError(e.message); }
+    finally   { setExamGenerating(false); await refreshStatus(); }
+  };
+
+  // ---- Refresh metrics when its tab is opened -----------------------------
+  useEffect(() => {
+    if (activeTab === "metrics") {
+      API.metrics().then(setMetricsData).catch((e)=>setError(e.message));
+    }
+  }, [activeTab, askResult, summaryResult, keyPointsResult, examResult]);
+
+  // ---- Derived dropdowns ---------------------------------------------------
+  const fileOptions = ["All files", ...files.map(f=>f.name)];
+  const typeOptions = ["All types", "PDF", "DOCX", "PPTX", "CSV", "XLSX", "TXT", "MD"];
+  const indexReady = files.length > 0;
+
+  // ---- Export wrappers (download .docx via API client) --------------------
+  const exportAsk = (q) =>
+    API.downloadDocx("query", { question: q, ...buildQueryOpts() })
+       .catch((e)=>setError(e.message));
+  const exportSummary    = () => API.downloadDocx("summary").catch((e)=>setError(e.message));
+  const exportKeyPoints  = () => API.downloadDocx("key-points").catch((e)=>setError(e.message));
+  const exportExamPack   = () => API.downloadDocx("exam-pack", { n_questions: examCount }).catch((e)=>setError(e.message));
+
+  return (
+    <div style={{ minHeight:"100vh", display:"flex", flexDirection:"column" }}>
+      <TopBar mode={status.mode} model={status.model} onOpenSettings={()=>setSettingsOpen(true)}/>
+      <div style={{ display:"flex", flex:1, alignItems:"stretch" }}>
+        <Sidebar open={sidebar} setOpen={setSidebar}
+                 settings={localSettings} setSettings={setLocalSettings}
+                 onApply={applySidebarSettings} applying={applying}/>
+
+        <main style={{ flex:1, padding: sidebar ? "32px 40px 80px" : "32px 56px 80px", maxWidth:1400, width:"100%", margin:"0 auto" }}>
+          {!sidebar && (
+            <button onClick={()=>setSidebar(true)}
+              style={{
+                position:"fixed", left:0, top:120,
+                background:"var(--bg-2)", border:"1px solid var(--border)", borderLeft:"none",
+                color:"var(--text-dim)", padding:"10px 8px",
+                display:"flex", alignItems:"center", gap:8, fontSize:11,
+                letterSpacing:".15em", textTransform:"uppercase",
+                writingMode:"vertical-rl", textOrientation:"mixed",
+                zIndex:5, cursor:"pointer",
+              }}>
+              <span style={{ color:"var(--gold)" }}>{Icons.settings}</span> Index settings
+            </button>
+          )}
+
+          {error && (
+            <div style={{
+              marginBottom:20, padding:"12px 16px",
+              border:"1px solid rgba(216,89,89,0.4)",
+              background:"rgba(216,89,89,0.08)", color:"var(--red)",
+              fontSize:13, display:"flex", justifyContent:"space-between", alignItems:"center",
+            }}>
+              <span>{error}</span>
+              <button onClick={()=>setError(null)}
+                style={{ background:"transparent", border:"none", color:"var(--red)", cursor:"pointer" }}>
+                {Icons.close}
+              </button>
+            </div>
+          )}
+
+          {/* SECTION 1: Upload + metrics */}
+          <section style={{ marginBottom:32 }}>
+            <SectionLabel hint={indexing ? "Indexing — please wait." : "Drop documents to populate the index."}>
+              1 · Indexed materials
+            </SectionLabel>
+            <UploadZone files={files} onFiles={handleUpload} indexing={indexing} onClear={handleClear}/>
+            <div style={{ display:"flex", gap:16, marginTop:16 }}>
+              <Metric icon={Icons.files}   label="Files"        value={indexStats.files}    sub={files.length ? files.map(f=>f.type.toUpperCase()).slice(0,6).join(" · ") : "—"}/>
+              <Metric icon={Icons.layers}  label="Source units" value={indexStats.units}    sub="Pages, slides, sections, rows"/>
+              <Metric icon={Icons.hash}    label="Chunks"       value={indexStats.chunks}   sub={`Chunk ${status.settings.chunk_size}w · overlap ${status.settings.chunk_overlap}w`}/>
+              <Metric icon={Icons.clock}   label="Index time"   value={`${indexStats.indexTime}s`} sub="Embed + FAISS IndexFlatIP"/>
+            </div>
+          </section>
+
+          {/* SECTION 2: Filter row */}
+          <section style={{ marginBottom:28 }}>
+            <SectionLabel hint="Narrow retrieval to a specific document or source type.">
+              2 · Retrieval filter
+            </SectionLabel>
+            <div style={{ display:"flex", gap:16 }}>
+              <FilterSelect label="Source file" value={sourceFile} options={fileOptions}
+                onChange={setSourceFile} icon={Icons.files}/>
+              <FilterSelect label="Source type" value={sourceType} options={typeOptions}
+                onChange={setSourceType} icon={Icons.filter}/>
+            </div>
+          </section>
+
+          {/* SECTION 3: Tabs */}
+          <section>
+            <SectionLabel hint="Each tab uses the same retrieval index. Outputs always cite their sources.">
+              3 · Generate
+            </SectionLabel>
+            <TabBar active={activeTab} setActive={setActiveTab}/>
+            <div style={{ paddingTop:28 }}>
+              {activeTab === "ask" && <AskTab
+                result={askResult} generating={askGenerating}
+                onGenerate={genAsk} onExport={exportAsk}
+                indexReady={indexReady}/>}
+              {activeTab === "summary" && <SummaryTab
+                result={summaryResult} generating={summaryGenerating}
+                onGenerate={genSummary} onExport={exportSummary}
+                indexReady={indexReady}/>}
+              {activeTab === "keypts" && <KeyPointsTab
+                result={keyPointsResult} generating={keyPointsGenerating}
+                onGenerate={genKeyPoints} onExport={exportKeyPoints}
+                indexReady={indexReady}/>}
+              {activeTab === "exam" && <ExamTab
+                result={examResult} generating={examGenerating}
+                onGenerate={genExam} onExport={exportExamPack}
+                indexReady={indexReady}
+                count={examCount} setCount={setExamCount}/>}
+              {activeTab === "metrics" && <MetricsTab
+                data={metricsData} status={status} indexStats={indexStats}/>}
+            </div>
+          </section>
+
+          <footer style={{ marginTop:60, paddingTop:24, borderTop:"1px solid var(--border)",
+            display:"flex", justifyContent:"space-between", alignItems:"center",
+            fontSize:11, color:"var(--text-mute)", letterSpacing:".05em" }}>
+            <span>RAG Study Assistant · build v2.0.0 · FastAPI + React · model: {status.model}</span>
+            <span className="mono">FUT MINNA · CSC · 2026</span>
+          </footer>
+        </main>
+      </div>
+
+      <SettingsModal open={settingsOpen} onClose={()=>setSettingsOpen(false)}
+                     status={status}
+                     onSave={async (payload) => { await applySettings(payload); }}/>
+
+      <style>{`
+        @keyframes pulse {
+          0%, 100% { box-shadow: 0 0 0 4px rgba(127,176,105,0.18); }
+          50%      { box-shadow: 0 0 0 7px rgba(127,176,105,0.05); }
+        }
+      `}</style>
+    </div>
+  );
+};
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>

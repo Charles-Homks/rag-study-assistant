@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
-REM RAG Study Assistant - Windows Launcher
-REM Double-click to start the app
+REM RAG Study Assistant - Windows Launcher (V2: FastAPI)
+REM Double-click to start the app at http://localhost:8000
 REM ============================================================
 
 setlocal enabledelayedexpansion
@@ -14,9 +14,9 @@ echo ============================================================
 echo.
 
 REM --- Check we're in the right folder ---
-if not exist "app.py" (
-    echo [ERROR] app.py not found in this folder.
-    echo This launcher must live in the same folder as app.py.
+if not exist "main.py" (
+    echo [ERROR] main.py not found in this folder.
+    echo This launcher must live in the same folder as main.py.
     echo Current folder: %CD%
     echo.
     pause
@@ -41,32 +41,34 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM --- Quick sanity check that streamlit is installed ---
-python -c "import streamlit" 2>nul
+REM --- Sanity check that uvicorn is installed ---
+python -c "import uvicorn, fastapi" 2>nul
 if errorlevel 1 (
-    echo [ERROR] Streamlit is not installed in this venv.
+    echo [ERROR] FastAPI or uvicorn is not installed in this venv.
     echo Run setup.bat to install dependencies.
     echo.
     pause
     exit /b 1
 )
 
-REM --- Show LLM mode status ---
-if defined OPENAI_API_KEY (
-    echo [INFO] OPENAI_API_KEY is set - app will run in LLM mode.
+REM --- .env hint ---
+if not exist ".env" (
+    echo [INFO] No .env file found. App will run in Fallback mode.
+    echo        To enable LLM mode either:
+    echo          - copy .env.example to .env and add your OpenAI key, OR
+    echo          - paste the key in the Settings dialog at top-right of the UI.
+    echo.
 ) else (
-    echo [INFO] OPENAI_API_KEY is NOT set - app will run in Fallback mode.
-    echo        To enable LLM mode, set the env var before launching:
-    echo        set OPENAI_API_KEY=sk-your-key-here
+    echo [INFO] .env file detected. Settings will be loaded from it.
 )
 
 echo.
-echo [INFO] Starting Streamlit. Browser will open automatically.
+echo [INFO] Starting Uvicorn at http://localhost:8000
 echo [INFO] To stop the app, close this window or press Ctrl+C.
 echo.
 
 REM --- Launch ---
-streamlit run app.py
+uvicorn main:app --host 0.0.0.0 --port 8000
 
 REM --- Pause on exit so any error stays readable ---
 echo.

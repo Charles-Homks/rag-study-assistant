@@ -356,28 +356,48 @@ class StudyGenerator:
     Otherwise it falls back to deterministic evidence-based formatting so the prototype stays runnable.
     """
 
-    def __init__(self, model_name: str = "gpt-4.1-mini"):
+    def __init__(self, model_name: str = "gpt-4o-mini"):
         self.model_name = model_name
-        self._client = None
-        self._openai_available = False
         # Public state for UI introspection (task 1):
         # last_mode is "llm" when the most recent _call_llm produced output, or
         # "fallback" when it could not (no key, init failure, exception, or empty output).
         self.last_mode: Optional[str] = None
         self.last_error: Optional[str] = None
         self._logs_dir = Path("logs")
-        api_key = os.getenv("OPENAI_API_KEY")
-        if api_key:
-            try:
-                from openai import OpenAI  # type: ignore
+        # NOTE: Phase 4 V2 — the OpenAI client and API key are no longer cached
+        # at construction time. Each ``_call_llm`` re-reads ``OPENAI_API_KEY``
+        # so that runtime updates via ``/api/settings`` take effect immediately
+        # without restarting the server.
 
-                self._client = OpenAI(api_key=api_key)
-                self._openai_available = True
-            except Exception as exc:
-                self._client = None
-                self._openai_available = False
-                self.last_error = f"OpenAI client init failed: {exc!r}"
-                self._log_error(self.last_error)
+    @property
+    def _openai_available(self) -> bool:
+        """True iff an OPENAI_API_KEY is currently set in the environment.
+
+        Re-read each access so the /api/status badge reflects the live state
+        after a /api/settings POST without requiring a server restart.
+        """
+        return bool(os.getenv("OPENAI_API_KEY", "").strip())
+
+    def _get_openai_client(self):
+        """Returns ``(client, model)`` if a usable key is present, else ``(None, None)``.
+
+        Re-reads the key every call. We deliberately do NOT call
+        ``client.models.list()`` here — the brief suggests it as optional
+        validation, but it adds a network round-trip to every generation,
+        and the real chat.completions call below catches auth failures
+        equivalently while also logging them.
+        """
+        key = os.getenv("OPENAI_API_KEY", "").strip()
+        if not key:
+            return None, None
+        try:
+            from openai import OpenAI  # type: ignore
+            client = OpenAI(api_key=key)
+            model = os.getenv("OPENAI_MODEL", self.model_name)
+            return client, model
+        except Exception as exc:
+            self._log_error(f"client_init_failed: {type(exc).__name__}: {exc}")
+            return None, None
 
     def _log_error(self, message: str) -> None:
         """Append a JSONL line describing an LLM failure. Silent on IO errors."""
@@ -385,7 +405,7 @@ class StudyGenerator:
             self._logs_dir.mkdir(parents=True, exist_ok=True)
             entry = {
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-                "model": self.model_name,
+                "model": os.getenv("OPENAI_MODEL", self.model_name),
                 "error": message,
             }
             with (self._logs_dir / "llm_errors.jsonl").open("a", encoding="utf-8") as fh:
@@ -395,26 +415,33 @@ class StudyGenerator:
             pass
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
-        if not self._openai_available or self._client is None:
+        """Single point of LLM interaction.
+
+        Returns generated text on success, ``None`` on any failure (which
+        signals the caller to use the deterministic fallback). All failures
+        are recorded in ``logs/llm_errors.jsonl`` and on ``self.last_error``.
+        """
+        client, model = self._get_openai_client()
+        if client is None:
             self.last_mode = "fallback"
             return None
         try:
-            response = self._client.responses.create(
-                model=self.model_name,
-                input=[
+            response = client.chat.completions.create(
+                model=model,
+                messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                temperature=0.2,
+                temperature=0.3,
+                max_tokens=1500,
             )
-            text = getattr(response, "output_text", None)
+            text = response.choices[0].message.content if response.choices else None
             if text and text.strip():
                 self.last_mode = "llm"
                 self.last_error = None
                 return text
-            # Empty / missing output: treat as fallback, log a soft notice.
             self.last_mode = "fallback"
-            self.last_error = "LLM returned empty output_text"
+            self.last_error = "LLM returned empty content"
             self._log_error(self.last_error)
             return None
         except Exception as exc:
@@ -423,11 +450,117 @@ class StudyGenerator:
             self._log_error(self.last_error)
             return None
 
+    # --- Prompt templates (Phase 6 V2) ---------------------------------------
+    # Structured prompts replacing the terse one-line system / user pairs.
+    # The fallback paths below are unchanged; the prompts only affect the
+    # LLM-mode output, which is where the quality lift lands.
+
+    SUMMARY_SYSTEM = (
+        "You are a careful academic study assistant. You produce summaries "
+        "that are faithful to the source material and never invent facts not "
+        "present in the provided context. Your output is structured as "
+        "several connected paragraphs, written in formal but readable "
+        "academic English (UK spelling). You do not include section headers "
+        "or markdown formatting."
+    )
+    SUMMARY_USER_TEMPLATE = (
+        "Below are extracts retrieved from the user's uploaded academic "
+        "materials. Produce a coherent summary of the material in 3-4 "
+        "paragraphs of roughly 80-120 words each. Cover the main themes the "
+        "materials address, name key concepts using the terms the materials "
+        "themselves use, and identify the relationships between concepts "
+        "where the materials make those relationships explicit. If the "
+        "materials disagree on a point, surface the disagreement rather than "
+        "choosing a side. Do not introduce material from outside the "
+        "provided context.\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Begin the summary directly. Do not preface it with phrases like "
+        "\"This summary covers\" or \"In summary\". Start with substance."
+    )
+
+    KEY_POINTS_SYSTEM = (
+        "You are a careful academic study assistant. You extract durable, "
+        "exam-relevant learning points from source material. Each point "
+        "stands on its own as a single declarative sentence that a student "
+        "could memorise and use."
+    )
+    KEY_POINTS_USER_TEMPLATE = (
+        "Extract 6-10 key learning points from the retrieved extracts below. "
+        "Each point should be:\n\n"
+        "- A single sentence of 15-30 words\n"
+        "- A standalone fact, principle, or relationship — not a topic label\n"
+        "- Written in the academic register the source materials use\n"
+        "- Faithful to what the materials actually say\n\n"
+        "Return ONLY the points, one per line, with no numbering, bullets, "
+        "or commentary.\n\n"
+        "Retrieved extracts:\n{evidence}"
+    )
+
+    QUERY_SYSTEM = (
+        "You are a careful academic study assistant. You answer questions "
+        "strictly from the evidence provided. If the evidence does not "
+        "support a confident answer, you say so explicitly rather than "
+        "guessing."
+    )
+    QUERY_USER_TEMPLATE = (
+        "Answer the user's question using ONLY the retrieved extracts below.\n\n"
+        "User question: {question}\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Write your answer as 2-4 paragraphs of formal but readable academic "
+        "English (UK spelling). Do not include section headers. Do not "
+        "invent citation markers — citations will be attached "
+        "programmatically. If the extracts do not adequately support a full "
+        "answer, say plainly that the uploaded materials do not contain "
+        "sufficient detail to answer the question fully, and indicate what "
+        "they do say about it.\n\n"
+        "Begin the answer directly. Start with substance, not preamble."
+    )
+
+    EXAM_QUESTIONS_SYSTEM = (
+        "You are an exam-question writer for an academic course. You write "
+        "questions that test understanding and synthesis, not trivia recall. "
+        "Each question is answerable from the retrieved extracts and is "
+        "pitched at undergraduate final-year level."
+    )
+    EXAM_QUESTIONS_USER_TEMPLATE = (
+        "From the retrieved extracts below, generate {count} exam-style "
+        "questions.\n\n"
+        "Requirements:\n"
+        "- Test understanding, application, or synthesis — not vocabulary\n"
+        "- Vary in style: include at least one 'define and contrast', one "
+        "'explain why', and one 'apply to scenario' if {count} >= 3\n"
+        "- Each must be answerable from the provided extracts (no outside "
+        "knowledge required)\n"
+        "- Final-year undergraduate level\n\n"
+        "Return ONLY the questions, one per line, with no numbering, "
+        "bullets, or commentary.\n\n"
+        "Retrieved extracts:\n{evidence}"
+    )
+
+    MODEL_ANSWER_SYSTEM = (
+        "You are an exam-question writer producing model answers of the "
+        "quality a strong final-year student should produce. Use only the "
+        "evidence supplied. Use UK spelling."
+    )
+    MODEL_ANSWER_USER_TEMPLATE = (
+        "Write a model answer to the exam question below, using ONLY the "
+        "retrieved extracts.\n\n"
+        "Question: {question}\n\n"
+        "Retrieved extracts:\n{evidence}\n\n"
+        "Answer requirements:\n"
+        "- 120-200 words\n"
+        "- Use the terminology the source materials use\n"
+        "- Reference specific facts and figures from the extracts where "
+        "relevant\n"
+        "- Formal academic English (UK spelling)\n"
+        "- No section headers; no preamble; begin with substance."
+    )
+
     def summarise(self, chunks: List[ChunkRecord], max_points: int = 6) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study assistant. Create a clear, faithful study summary in British English.",
-            f"Summarise the following study material faithfully:\n\n{evidence}",
+            self.SUMMARY_SYSTEM,
+            self.SUMMARY_USER_TEMPLATE.format(evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
@@ -440,8 +573,8 @@ class StudyGenerator:
     def key_points(self, chunks: List[ChunkRecord], max_points: int = 7) -> List[str]:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study assistant. Extract concise key revision points in British English.",
-            f"From this material, extract up to {max_points} key points for revision:\n\n{evidence}",
+            self.KEY_POINTS_SYSTEM,
+            self.KEY_POINTS_USER_TEMPLATE.format(evidence=evidence),
         )
         if llm_text:
             lines = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
@@ -452,8 +585,8 @@ class StudyGenerator:
     def answer_question(self, query: str, chunks: List[ChunkRecord]) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic study and research assistant. Answer only from the supplied evidence. Use British English and mention uncertainty if evidence is weak.",
-            f"Question: {query}\n\nEvidence:\n{evidence}\n\nProvide a detailed grounded answer.",
+            self.QUERY_SYSTEM,
+            self.QUERY_USER_TEMPLATE.format(question=query, evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
@@ -467,8 +600,8 @@ class StudyGenerator:
     def generate_exam_questions(self, chunks: List[ChunkRecord], count: int = 5) -> List[str]:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic revision assistant. Generate exam-style study questions in British English.",
-            f"Generate {count} exam-style questions from the following material:\n\n{evidence}",
+            self.EXAM_QUESTIONS_SYSTEM,
+            self.EXAM_QUESTIONS_USER_TEMPLATE.format(count=count, evidence=evidence),
         )
         if llm_text:
             questions = [re.sub(r"^[\-•\d\.\)\s]+", "", line).strip() for line in llm_text.splitlines()]
@@ -482,8 +615,8 @@ class StudyGenerator:
     def generate_model_answer(self, question: str, chunks: List[ChunkRecord]) -> str:
         evidence = self._join_evidence(chunks)
         llm_text = self._call_llm(
-            "You are an academic revision assistant. Write a concise model answer in British English using only the evidence provided.",
-            f"Question: {question}\n\nEvidence:\n{evidence}\n\nWrite a model answer.",
+            self.MODEL_ANSWER_SYSTEM,
+            self.MODEL_ANSWER_USER_TEMPLATE.format(question=question, evidence=evidence),
         )
         if llm_text:
             return llm_text.strip()
@@ -719,3 +852,283 @@ class RAGStudyAssistant:
     def available_sources(self) -> List[str]:
         names = sorted({c.source_name for c in self.chunk_records})
         return names
+
+    # -- V2 FastAPI surface ----------------------------------------------------
+    # Phase 1 of the V2 migration only needs the attributes used by /api/status.
+    # Phase 2 adds index_summary / build_index / clear_index. Phase 3 adds the
+    # generate_* / query methods. They live on the StudyAssistant adapter below
+    # so the underlying RAGStudyAssistant stays untouched in shape.
+
+    def index_summary(self) -> Optional[Dict[str, Any]]:
+        """Return a snapshot of the current index, or None if no chunks indexed."""
+        if not self.chunk_records:
+            return None
+        return {
+            "file_count": len(self.available_sources()),
+            "unit_count": len(self.source_records),
+            "chunk_count": len(self.chunk_records),
+            "by_type": self._counts_by_type(),
+        }
+
+    def build_index(self, file_paths: List[str]) -> Dict[str, Any]:
+        """Index a list of disk paths. Thin wrapper around the existing
+        ``ingest_uploaded_files`` — pure additive, does not rewrite pipeline.
+
+        Returns the shape the FastAPI /api/index endpoint expects:
+            {"chunk_count", "unit_count",
+             "file_chunks": {name: int}, "file_units": {name: int}}
+        """
+        class _PathFile:
+            def __init__(self, name: str, data: bytes) -> None:
+                self.name = name
+                self._data = data
+            def read(self) -> bytes:
+                return self._data
+            def getvalue(self) -> bytes:
+                return self._data
+
+        files: List[_PathFile] = []
+        for p in file_paths:
+            path = Path(p)
+            files.append(_PathFile(path.name, path.read_bytes()))
+        self.ingest_uploaded_files(files)
+        file_units: Dict[str, int] = {}
+        file_chunks: Dict[str, int] = {}
+        for rec in self.source_records:
+            file_units[rec.source_name] = file_units.get(rec.source_name, 0) + 1
+        for chunk in self.chunk_records:
+            file_chunks[chunk.source_name] = file_chunks.get(chunk.source_name, 0) + 1
+        return {
+            "chunk_count": len(self.chunk_records),
+            "unit_count": len(self.source_records),
+            "file_chunks": file_chunks,
+            "file_units": file_units,
+        }
+
+    def clear_index(self) -> None:
+        """Drop all source records, chunks, and the vector store."""
+        self.source_records = []
+        self.chunk_records = []
+        self.vector_store = VectorStore()
+
+
+# === V2 FastAPI adapter ======================================================
+# The brief V2 main.py uses the class name `StudyAssistant` with keyword
+# `chunk_overlap` (not `overlap`) and an explicit `top_k`. This adapter maps
+# the V2 surface onto the existing RAGStudyAssistant without rewriting it.
+
+class StudyAssistant(RAGStudyAssistant):
+    """V2-shape adapter over RAGStudyAssistant.
+
+    The brief's main.py constructs this with chunk_size / chunk_overlap /
+    top_k / embedding_model. The Hugging Face-style prefix
+    (``sentence-transformers/``) is accepted but stripped before being passed
+    to the underlying Embedder, which expects the bare model name.
+    """
+
+    def __init__(
+        self,
+        chunk_size: int = 220,
+        chunk_overlap: int = 40,
+        top_k: int = 5,
+        embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
+    ) -> None:
+        bare_model = embedding_model.split("/")[-1] if "/" in embedding_model else embedding_model
+        super().__init__(
+            chunk_size=chunk_size,
+            overlap=chunk_overlap,
+            embedding_model=bare_model,
+        )
+        # RAGStudyAssistant doesn't keep these as attributes; the V2 API
+        # ``/api/status`` needs them, so we mirror them here.
+        self.chunk_size = chunk_size
+        self.chunk_overlap = chunk_overlap
+        self.top_k = top_k
+        # Keep the human-facing model identifier (with prefix) for display.
+        self.embedding_model = embedding_model
+
+    def rebuild_pipeline(self) -> None:
+        """Re-create the chunker and embedder from the currently held
+        ``chunk_size`` / ``chunk_overlap`` / ``embedding_model`` attributes.
+        Called from ``/api/settings`` after the user changes any of them."""
+        self.chunker = Chunker(chunk_size=self.chunk_size, overlap=self.chunk_overlap)
+        bare_model = (
+            self.embedding_model.split("/")[-1]
+            if "/" in self.embedding_model else self.embedding_model
+        )
+        self.embedder = Embedder(model_name=bare_model)
+
+    # --- Helpers used by the V2 generation endpoints --------------------------
+
+    @staticmethod
+    def _format_loc(chunk: ChunkRecord) -> str:
+        """Compact location string that matches the UI's sample data
+        (``p. 12``, ``slide 7``, ``§ Hybrid schemes``)."""
+        if chunk.source_type == "pdf":
+            return f"p. {chunk.location}"
+        if chunk.source_type == "pptx":
+            return f"slide {chunk.location}"
+        if chunk.source_type == "docx":
+            return f"§ {chunk.section or chunk.location}"
+        if chunk.source_type in {"csv", "xlsx", "xls"}:
+            return chunk.location
+        if chunk.source_type in {"txt", "md"}:
+            return chunk.section or chunk.location
+        return chunk.location
+
+    def _retrieve_with_scores(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        source_file_filter: Optional[str] = None,
+        source_type_filter: Optional[str] = None,
+    ) -> List[Tuple[ChunkRecord, float]]:
+        """Same retrieval pipeline as ``retrieve`` but keeps the scores so the
+        UI can show ranking, and accepts the V2 keyword names."""
+        if not self.chunk_records:
+            return []
+        k = top_k or self.top_k
+        query_vec = self.embedder.encode([query])[0]
+        results = self.vector_store.search(query_vec, top_k=max(k * 3, k))
+        if source_file_filter and source_file_filter != self.ALL_FILES:
+            results = [(c, s) for c, s in results if c.source_name == source_file_filter]
+        if source_type_filter and source_type_filter != self.ALL_TYPES:
+            wanted = source_type_filter.lower()
+            results = [(c, s) for c, s in results if c.source_type == wanted]
+        return results[:k]
+
+    def _to_citation_list(self, pairs: List[Tuple[ChunkRecord, float]]) -> List[Dict[str, Any]]:
+        seen = set()
+        out: List[Dict[str, Any]] = []
+        for chunk, score in pairs:
+            key = (chunk.source_name, chunk.location)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "file": chunk.source_name,
+                "type": chunk.source_type,
+                "loc": self._format_loc(chunk),
+                "score": round(float(score), 3),
+            })
+        return out
+
+    def _evidence_list(self, pairs: List[Tuple[ChunkRecord, float]],
+                       max_excerpt_chars: int = 320) -> List[Dict[str, str]]:
+        out = []
+        for chunk, _ in pairs:
+            text = chunk.text
+            if len(text) > max_excerpt_chars:
+                text = text[: max_excerpt_chars - 3].rstrip() + "..."
+            out.append({
+                "cite": f"{chunk.source_name}, {self._format_loc(chunk)}",
+                "text": text,
+            })
+        return out
+
+    def _current_mode(self) -> str:
+        """The mode the most recent LLM attempt ended in."""
+        return self.generator.last_mode or (
+            "llm" if self.generator._openai_available else "fallback"
+        )
+
+    # --- V2 generation methods ------------------------------------------------
+    # Each calls into the existing StudyGenerator (which already implements LLM
+    # + deterministic fallback) and then shapes the result to match the React
+    # UI's sample-data contract in static/index.html.
+
+    _CORPUS_OVERVIEW_QUERY = "main concepts arguments and themes covered in the materials"
+
+    def generate_summary(self) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "intro": "", "paragraphs": [], "citations": []}
+        text = self.generator.summarise(chunks)
+        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        intro = paragraphs[0] if paragraphs else ""
+        body = paragraphs[1:] if len(paragraphs) > 1 else []
+        return {
+            "mode": self._current_mode(),
+            "intro": intro,
+            "paragraphs": body if body else paragraphs,
+            "citations": self._to_citation_list(pairs),
+        }
+
+    def generate_key_points(self) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "points": [], "citations": []}
+        points = self.generator.key_points(chunks, max_points=8)
+        return {
+            "mode": self._current_mode(),
+            "points": points,
+            "citations": self._to_citation_list(pairs),
+        }
+
+    def query(
+        self,
+        question: str,
+        top_k: Optional[int] = None,
+        source_file_filter: Optional[str] = None,
+        source_type_filter: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            question,
+            top_k=top_k,
+            source_file_filter=source_file_filter,
+            source_type_filter=source_type_filter,
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {
+                "mode": "fallback",
+                "question": question,
+                "paragraphs": [
+                    "No matching evidence was retrieved for this question. "
+                    "Try broadening the filters, rephrasing the question, "
+                    "or indexing additional materials."
+                ],
+                "citations": [],
+                "evidence": [],
+            }
+        text = self.generator.answer_question(question, chunks)
+        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+        return {
+            "mode": self._current_mode(),
+            "question": question,
+            "paragraphs": paragraphs,
+            "citations": self._to_citation_list(pairs),
+            "evidence": self._evidence_list(pairs),
+        }
+
+    def generate_exam_pack(self, n_questions: int = 5) -> Dict[str, Any]:
+        pairs = self._retrieve_with_scores(
+            self._CORPUS_OVERVIEW_QUERY,
+            top_k=max(self.top_k * 2, 8),
+        )
+        chunks = [c for c, _ in pairs]
+        if not chunks:
+            return {"mode": "fallback", "questions": []}
+        questions = self.generator.generate_exam_questions(chunks, count=n_questions)
+        # Each model answer needs its own citation slice — for now we attach
+        # the same retrieved-evidence citations to every question, which is
+        # what the deterministic path supports. Phase 6 may improve this.
+        shared_citations = self._to_citation_list(pairs)
+        out_questions = []
+        for q in questions:
+            a = self.generator.generate_model_answer(q, chunks)
+            out_questions.append({
+                "q": q,
+                "a": a,
+                "citations": shared_citations,
+                "cites": len(shared_citations),
+            })
+        return {"mode": self._current_mode(), "questions": out_questions}
