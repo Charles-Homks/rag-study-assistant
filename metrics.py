@@ -168,6 +168,37 @@ class MetricsLogger:
                     rec["timestamp"] = str(rec["timestamp"])
                 recent.append(rec)
 
+        # Time-series shaped for the React MetricsTab line charts.
+        latency_trend: list = []
+        queries_per_day: list = []
+        if total_queries:
+            tail = queries.sort_values("timestamp").tail(14).copy()
+            for _, row in tail.iterrows():
+                ts = row.get("timestamp")
+                label = ""
+                if ts is not None and hasattr(ts, "strftime"):
+                    label = ts.strftime("%m/%d %H:%M")
+                latency_trend.append({
+                    "label": label,
+                    "v": round(float(row.get("latency_ms", 0)) / 1000.0, 3),
+                })
+
+            per_day = (
+                queries.assign(day=queries["timestamp"].dt.tz_convert(None).dt.floor("D"))
+                       .groupby("day").size().tail(14)
+            )
+            for day, count in per_day.items():
+                queries_per_day.append({
+                    "label": day.strftime("%m/%d") if hasattr(day, "strftime") else str(day)[:10],
+                    "v": int(count),
+                })
+
+        # Mode distribution: counts of llm vs fallback.
+        mode_distribution = {"llm": 0, "fallback": 0}
+        if total_queries and "mode" in queries.columns:
+            for mode_val, n in queries["mode"].value_counts().items():
+                mode_distribution[str(mode_val)] = int(n)
+
         return {
             "total_queries": total_queries,
             "total_indexed_chunks": total_chunks_indexed,
@@ -175,4 +206,7 @@ class MetricsLogger:
             "llm_share_pct": round(llm_share, 1),
             "by_kind": by_kind,
             "recent": recent,
+            "latency_trend": latency_trend,
+            "queries_per_day": queries_per_day,
+            "mode_distribution": mode_distribution,
         }
