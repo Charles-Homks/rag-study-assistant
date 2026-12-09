@@ -58,7 +58,8 @@ def used_numbers(text: str, k: int) -> tuple[str, list[int]]:
             return m.group(0)
         return ""
 
-    return _NUM.sub(keep, text), used
+    cleaned = re.sub(r"[ \t]+([.,;:])", r"\1", _NUM.sub(keep, text))
+    return cleaned, used
 
 
 class SidResolver:
