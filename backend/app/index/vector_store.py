@@ -53,7 +53,7 @@ class VectorStore:
         if not ids:
             return
         with self._lock:
-            self._get(ws_id).remove_ids(np.array(ids, dtype="int64"))
+            self._get(ws_id).remove_ids(faiss.IDSelectorBatch(np.array(ids, dtype="int64")))
             self._save(ws_id)
 
     def drop(self, ws_id: str) -> None:
@@ -77,7 +77,7 @@ class VectorStore:
                 if not allowed:
                     return []
                 selector = faiss.IDSelectorBatch(np.array(sorted(allowed), dtype="int64"))
-                params = faiss.SearchParameters(sel=selector)
+                params = faiss.SearchParameters(sel=selector)  # type: ignore[call-arg]
             scores, ids = index.search(
                 query.reshape(1, -1).astype("float32"), min(k, index.ntotal), params=params
             )

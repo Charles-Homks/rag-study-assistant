@@ -15,7 +15,8 @@ import numpy as np
 
 
 class Embedder(Protocol):
-    dim: int
+    @property
+    def dim(self) -> int: ...
 
     def embed_documents(self, texts: list[str]) -> np.ndarray: ...
     def embed_query(self, text: str) -> np.ndarray: ...

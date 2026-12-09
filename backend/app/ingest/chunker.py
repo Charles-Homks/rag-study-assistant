@@ -70,5 +70,6 @@ def chunk_sections(
 
 
 def _make(window: list[str], sec: Section) -> RawChunk:
-    return RawChunk(text=" ".join(window).strip(), locator=sec.locator, page=sec.page,
-                    heading=sec.heading)
+    return RawChunk(
+        text=" ".join(window).strip(), locator=sec.locator, page=sec.page, heading=sec.heading
+    )

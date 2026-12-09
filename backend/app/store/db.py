@@ -159,16 +159,32 @@ class Database:
             c.execute(
                 "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
-                    doc.id, doc.workspace_id, doc.file_name, doc.file_type, doc.stored_path,
-                    doc.size_bytes, doc.n_units, doc.n_chunks, doc.status, doc.created_at,
+                    doc.id,
+                    doc.workspace_id,
+                    doc.file_name,
+                    doc.file_type,
+                    doc.stored_path,
+                    doc.size_bytes,
+                    doc.n_units,
+                    doc.n_chunks,
+                    doc.status,
+                    doc.created_at,
                 ),
             )
             for ch in chunks:
                 cur = c.execute(
                     """INSERT INTO chunks (id, workspace_id, document_id, ordinal, text, page,
                        locator, heading) VALUES (?,?,?,?,?,?,?,?)""",
-                    (ch.id, ch.workspace_id, ch.document_id, ch.ordinal, ch.text, ch.page,
-                     ch.locator, ch.heading),
+                    (
+                        ch.id,
+                        ch.workspace_id,
+                        ch.document_id,
+                        ch.ordinal,
+                        ch.text,
+                        ch.page,
+                        ch.locator,
+                        ch.heading,
+                    ),
                 )
                 rowids.append(int(cur.lastrowid or 0))
             c.execute("DELETE FROM generations WHERE workspace_id = ?", (doc.workspace_id,))
@@ -195,9 +211,10 @@ class Database:
         doc = self.get_document(doc_id)
         if doc is None:
             return []
-        rowids = [r["rowid"] for r in self.query(
-            "SELECT rowid FROM chunks WHERE document_id = ?", (doc_id,)
-        )]
+        rowids = [
+            r["rowid"]
+            for r in self.query("SELECT rowid FROM chunks WHERE document_id = ?", (doc_id,))
+        ]
         with self.tx() as c:
             c.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
             c.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
@@ -228,9 +245,10 @@ class Database:
         return [Chunk(**dict(r)) for r in rows]
 
     def workspace_rowids(self, ws_id: str) -> list[int]:
-        return [r["rowid"] for r in self.query(
-            "SELECT rowid FROM chunks WHERE workspace_id = ?", (ws_id,)
-        )]
+        return [
+            r["rowid"]
+            for r in self.query("SELECT rowid FROM chunks WHERE workspace_id = ?", (ws_id,))
+        ]
 
     def keyword_search(
         self, ws_id: str, fts_query: str, limit: int, document_ids: Sequence[str] | None = None
@@ -264,9 +282,12 @@ class Database:
         return chat_id
 
     def list_chats(self, ws_id: str) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.query(
-            "SELECT * FROM chats WHERE workspace_id = ? ORDER BY created_at DESC", (ws_id,)
-        )]
+        return [
+            dict(r)
+            for r in self.query(
+                "SELECT * FROM chats WHERE workspace_id = ? ORDER BY created_at DESC", (ws_id,)
+            )
+        ]
 
     def chat_workspace(self, chat_id: str) -> str | None:
         rows = self.query("SELECT workspace_id FROM chats WHERE id = ?", (chat_id,))

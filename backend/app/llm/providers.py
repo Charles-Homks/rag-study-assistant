@@ -30,13 +30,18 @@ class ProviderSpec:
 
 PROVIDERS: dict[str, ProviderSpec] = {
     "gemini": ProviderSpec(
-        "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-flash-latest",
+        "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "gemini-flash-latest",
         "GEMINI_API_KEY",
     ),
-    "groq": ProviderSpec("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile",
-                         "GROQ_API_KEY"),
-    "openrouter": ProviderSpec("https://openrouter.ai/api/v1",
-                               "meta-llama/llama-3.3-70b-instruct:free", "OPENROUTER_API_KEY"),
+    "groq": ProviderSpec(
+        "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_API_KEY"
+    ),
+    "openrouter": ProviderSpec(
+        "https://openrouter.ai/api/v1",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "OPENROUTER_API_KEY",
+    ),
     "ollama": ProviderSpec("http://localhost:11434/v1", "llama3.2", None, needs_key=False),
     "openai": ProviderSpec(None, "gpt-4.1-mini", "OPENAI_API_KEY"),
     "anthropic": ProviderSpec(None, "claude-haiku-5-5", "ANTHROPIC_API_KEY"),
@@ -49,8 +54,9 @@ class LLM(Protocol):
     name: str
     model: str
 
-    def complete(self, messages: list[Message], *, max_tokens: int = 1200,
-                 json_mode: bool = False) -> str: ...
+    def complete(
+        self, messages: list[Message], *, max_tokens: int = 1200, json_mode: bool = False
+    ) -> str: ...
 
     def stream(self, messages: list[Message], *, max_tokens: int = 1200) -> Iterator[str]: ...
 
@@ -61,7 +67,10 @@ def _explain(exc: Exception, provider: str) -> LLMError:
     if status == 401 or "invalid_api_key" in text or "API key not valid" in text:
         msg = f"The {provider} API key was rejected. Check that you pasted only the key itself."
     elif status == 429 or "quota" in text.lower():
-        msg = f"{provider} refused the request: rate limit or quota exceeded. Wait or switch provider."
+        msg = (
+            f"{provider} refused the request: rate limit or quota exceeded. "
+            "Wait or switch provider."
+        )
     elif status == 404:
         msg = f"The model was not found on {provider}. Check LLM_MODEL."
     elif "Connection" in type(exc).__name__ or "connect" in text.lower():
@@ -72,22 +81,27 @@ def _explain(exc: Exception, provider: str) -> LLMError:
 
 
 class OpenAICompatible:
-    def __init__(self, name: str, model: str, api_key: str, base_url: str | None,
-                 temperature: float) -> None:
+    def __init__(
+        self, name: str, model: str, api_key: str, base_url: str | None, temperature: float
+    ) -> None:
         from openai import OpenAI
 
         self.name, self.model, self.temperature = name, model, temperature
         self._client = OpenAI(api_key=api_key, base_url=base_url, max_retries=2, timeout=90)
 
-    def complete(self, messages: list[Message], *, max_tokens: int = 1200,
-                 json_mode: bool = False) -> str:
+    def complete(
+        self, messages: list[Message], *, max_tokens: int = 1200, json_mode: bool = False
+    ) -> str:
         kwargs: dict[str, Any] = {}
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         try:
             resp = self._client.chat.completions.create(
-                model=self.model, messages=messages,  # type: ignore[arg-type]
-                temperature=self.temperature, max_tokens=max_tokens, **kwargs,
+                model=self.model,
+                messages=messages,  # type: ignore[arg-type]
+                temperature=self.temperature,
+                max_tokens=max_tokens,
+                **kwargs,
             )
         except Exception as exc:
             raise _explain(exc, self.name) from exc
@@ -99,12 +113,15 @@ class OpenAICompatible:
     def stream(self, messages: list[Message], *, max_tokens: int = 1200) -> Iterator[str]:
         try:
             events = self._client.chat.completions.create(
-                model=self.model, messages=messages,  # type: ignore[arg-type]
-                temperature=self.temperature, max_tokens=max_tokens, stream=True,
+                model=self.model,
+                messages=messages,  # type: ignore[arg-type]
+                temperature=self.temperature,
+                max_tokens=max_tokens,
+                stream=True,
             )
-            for event in events:
-                if event.choices and event.choices[0].delta.content:
-                    yield event.choices[0].delta.content
+            for event in events:  # type: ignore[union-attr]
+                if event.choices and event.choices[0].delta.content:  # type: ignore[union-attr]
+                    yield event.choices[0].delta.content  # type: ignore[union-attr]
         except LLMError:
             raise
         except Exception as exc:
@@ -123,13 +140,16 @@ class AnthropicLLM:
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         return system, [m for m in messages if m["role"] != "system"]
 
-    def complete(self, messages: list[Message], *, max_tokens: int = 1200,
-                 json_mode: bool = False) -> str:
+    def complete(
+        self, messages: list[Message], *, max_tokens: int = 1200, json_mode: bool = False
+    ) -> str:
         system, rest = self._split(messages)
         try:
             resp = self._client.messages.create(
-                model=self.model, system=system, messages=rest,  # type: ignore[arg-type]
-                max_tokens=max_tokens, temperature=self.temperature,
+                model=self.model,
+                system=system,
+                messages=rest,  # type: ignore[arg-type]
+                max_tokens=max_tokens,
             )
         except Exception as exc:
             raise _explain(exc, self.name) from exc
@@ -139,8 +159,10 @@ class AnthropicLLM:
         system, rest = self._split(messages)
         try:
             with self._client.messages.stream(
-                model=self.model, system=system, messages=rest,  # type: ignore[arg-type]
-                max_tokens=max_tokens, temperature=self.temperature,
+                model=self.model,
+                system=system,
+                messages=rest,  # type: ignore[arg-type]
+                max_tokens=max_tokens,
             ) as s:
                 yield from s.text_stream
         except Exception as exc:
@@ -151,8 +173,9 @@ class NoLLM:
     name = "none"
     model = ""
 
-    def complete(self, messages: list[Message], *, max_tokens: int = 1200,
-                 json_mode: bool = False) -> str:
+    def complete(
+        self, messages: list[Message], *, max_tokens: int = 1200, json_mode: bool = False
+    ) -> str:
         raise LLMNotConfigured(
             "No language model is configured. Set LLM_PROVIDER and LLM_API_KEY "
             "(Gemini has a free tier), or run Ollama locally. Search still works."
@@ -174,8 +197,13 @@ def build_llm(settings: Settings) -> LLM:
     model = settings.llm_model or spec.default_model
     if provider == "anthropic":
         return AnthropicLLM(model, key or "", settings.llm_temperature)
-    return OpenAICompatible(provider, model, key or "ollama",
-                            settings.llm_base_url or spec.base_url, settings.llm_temperature)
+    return OpenAICompatible(
+        provider,
+        model,
+        key or "ollama",
+        settings.llm_base_url or spec.base_url,
+        settings.llm_temperature,
+    )
 
 
 def parse_json(text: str) -> Any:

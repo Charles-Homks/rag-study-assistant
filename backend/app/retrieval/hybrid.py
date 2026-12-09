@@ -21,10 +21,12 @@ from app.store.models import Chunk
 Mode = Literal["dense", "keyword", "hybrid", "hybrid_rerank"]
 
 STOPWORDS = frozenset(
-    """a an and are as at be by can could did do does for from had has have how i if in
-    into is it its me my of on or our so than that the their them then there these they
-    this to was we were what when where which who whom why will with would you your
-    explain describe define discuss list state give tell about please""".split()
+    (
+        "a an and are as at be by can could did do does for from had has have how i if in "
+        "into is it its me my of on or our so than that the their them then there these they "
+        "this to was we were what when where which who whom why will with would you your "
+        "explain describe define discuss list state give tell about please "
+    ).split()
 )
 
 RRF_K = 60  # standard constant from Cormack et al. (2009)
@@ -96,8 +98,7 @@ class Retriever:
             qv = self.embedder.embed_query(query)
             dense = self.vectors.search(ws_id, qv, self.candidates, allowed)
         if mode != "dense":
-            keyword = self.db.keyword_search(ws_id, fts_query(query), self.candidates,
-                                             document_ids)
+            keyword = self.db.keyword_search(ws_id, fts_query(query), self.candidates, document_ids)
 
         dense_rank = {rid: i for i, (rid, _) in enumerate(dense, start=1)}
         kw_rank = {rid: i for i, (rid, _) in enumerate(keyword, start=1)}
@@ -112,9 +113,14 @@ class Retriever:
         ranked = sorted(fused, key=lambda r: fused[r], reverse=True)[: self.candidates]
         chunks = self.db.chunks_by_rowids(ranked)
         hits = [
-            Hit(chunk=chunks[r], score=fused[r], dense_rank=dense_rank.get(r),
-                keyword_rank=kw_rank.get(r))
-            for r in ranked if r in chunks
+            Hit(
+                chunk=chunks[r],
+                score=fused[r],
+                dense_rank=dense_rank.get(r),
+                keyword_rank=kw_rank.get(r),
+            )
+            for r in ranked
+            if r in chunks
         ]
 
         if mode == "hybrid_rerank" and self.reranker and hits:

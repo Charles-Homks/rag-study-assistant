@@ -104,8 +104,9 @@ def _docx(content: bytes) -> list[Section]:
 
     def flush() -> None:
         if buf:
-            sections.append(Section(text=clean("\n".join(buf)), locator=f"§ {heading}",
-                                    heading=heading))
+            sections.append(
+                Section(text=clean("\n".join(buf)), locator=f"§ {heading}", heading=heading)
+            )
             buf.clear()
 
     for para in document.paragraphs:
@@ -121,8 +122,11 @@ def _docx(content: bytes) -> list[Section]:
     flush()
     for t_index, table in enumerate(document.tables, start=1):
         rows = [" | ".join(cell.text.strip() for cell in row.cells) for row in table.rows]
-        sections.append(Section(text=clean("\n".join(rows)), locator=f"table {t_index}",
-                                heading=f"Table {t_index}"))
+        sections.append(
+            Section(
+                text=clean("\n".join(rows)), locator=f"table {t_index}", heading=f"Table {t_index}"
+            )
+        )
     return sections
 
 
@@ -143,8 +147,7 @@ def _pptx(content: bytes) -> list[Section]:
             notes = slide.notes_slide.notes_text_frame.text.strip()
             if notes:
                 parts.append(f"Speaker notes: {notes}")
-        sections.append(Section(text=clean("\n".join(parts)), locator=f"slide {i}",
-                                heading=title))
+        sections.append(Section(text=clean("\n".join(parts)), locator=f"slide {i}", heading=title))
     return sections
 
 
@@ -183,12 +186,14 @@ def _plain(content: bytes, *, markdown: bool) -> list[Section]:
         m = re.match(r"^#{1,6}\s+(.*)", line)
         if m:
             if "".join(buf).strip():
-                sections.append(Section(text=clean("\n".join(buf)), locator=f"§ {heading}",
-                                        heading=heading))
+                sections.append(
+                    Section(text=clean("\n".join(buf)), locator=f"§ {heading}", heading=heading)
+                )
             heading, buf = m.group(1).strip()[:120], []
         else:
             buf.append(line)
     if "".join(buf).strip():
-        sections.append(Section(text=clean("\n".join(buf)), locator=f"§ {heading}",
-                                heading=heading))
+        sections.append(
+            Section(text=clean("\n".join(buf)), locator=f"§ {heading}", heading=heading)
+        )
     return sections
