@@ -88,7 +88,16 @@ Design decisions are recorded in [`docs/adr`](docs/adr):
 Retrieval is measured on 36 questions over five Wikipedia articles on cryptography (CC BY-SA, pinned revisions). A result counts as relevant when it comes from the right article and contains the answer phrase.
 
 <!-- EVAL:START -->
-Results are produced by the `Retrieval evaluation` workflow and published here.
+| Retrieval mode | Hit@1 | Hit@5 | MRR@10 |
+|---|---|---|---|
+| Dense only (the v1 approach) | 0.86 | 0.97 | 0.92 |
+| Keyword only (BM25) | 0.86 | 1.00 | 0.91 |
+| **Hybrid (RRF)** | **0.89** | **1.00** | **0.94** |
+| Hybrid + cross-encoder rerank (default) | 0.89 | 1.00 | 0.94 |
+
+36 questions, 148 chunks, `BAAI/bge-small-en-v1.5` embeddings, `Xenova/ms-marco-MiniLM-L-6-v2` reranker over the top 12 fused results. Measured by the CI workflow in December 2026.
+
+**Reading the results honestly.** Hybrid search finds the right passage in the top five for every question, where dense search alone misses one, and ranks it first more often. On this small set the reranker adds no further gain, and it costs roughly half a second per query on a CPU, so it can be switched off with `RERANKER_MODEL=`. One question is worth about 0.03 on each metric, and the relevance test (right article plus answer phrase) is lenient, so treat these as a sanity check rather than a benchmark.
 <!-- EVAL:END -->
 
 Run it yourself with `make eval`. Add `--generate` to `eval/run_eval.py` to also score answers (citation support and an LLM-judged faithfulness check) with your configured model.
@@ -102,7 +111,7 @@ cp .env.example .env        # add a free Gemini key: https://aistudio.google.com
 docker compose up --build
 ```
 
-Open http://localhost:8000. The first start downloads the search models (about 100 MB).
+Open http://localhost:8000. The search models (about 150 MB) download automatically the first time.
 
 ### Option B: run locally
 
