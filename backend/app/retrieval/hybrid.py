@@ -70,12 +70,14 @@ class Retriever:
         embedder: Embedder,
         reranker: Reranker | None = None,
         candidates: int = 30,
+        rerank_candidates: int = 12,
     ) -> None:
         self.db = db
         self.vectors = vectors
         self.embedder = embedder
         self.reranker = reranker
         self.candidates = candidates
+        self.rerank_candidates = rerank_candidates
 
     def search(
         self,
@@ -124,6 +126,9 @@ class Retriever:
         ]
 
         if mode == "hybrid_rerank" and self.reranker and hits:
+            # Rerank only the head of the fused list: RRF already puts the right passage
+            # near the top, and the cross-encoder is the slowest step on a CPU.
+            hits = hits[: self.rerank_candidates]
             scores = self.reranker.score(query, [h.chunk.text for h in hits])
             for h, s in zip(hits, scores, strict=True):
                 h.signals["fusion"] = h.score

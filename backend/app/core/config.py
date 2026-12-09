@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     chunk_words: int = 320
     chunk_overlap_words: int = 60
     retrieve_candidates: int = 30
+    rerank_candidates: int = 12  # cross-encoder cost grows linearly with this
     context_chunks: int = 6
 
     # Uploads

@@ -48,7 +48,9 @@ def build_container(settings: Settings, llm: LLM | None = None) -> Container:
         settings.embedding_model if settings.embedding_backend == "fastembed" else "hashing"
     ).replace("/", "__")
     vectors = VectorStore(settings.index_dir / model_slug, embedder.dim)
-    retriever = Retriever(db, vectors, embedder, reranker, settings.retrieve_candidates)
+    retriever = Retriever(
+        db, vectors, embedder, reranker, settings.retrieve_candidates, settings.rerank_candidates
+    )
     return Container(
         settings, db, embedder, reranker, vectors, retriever, llm or build_llm(settings)
     )

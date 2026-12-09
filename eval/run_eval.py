@@ -181,8 +181,10 @@ def to_markdown(r: dict) -> str:
     if r["skipped"]:
         lines += [
             "",
-            f"Skipped {len(r['skipped'])} question(s) whose answer is not in the pinned corpus.",
+            f"Skipped {len(r['skipped'])} question(s) whose answer phrase is not in "
+            "the pinned corpus:",
         ]
+        lines += [f"- {q}" for q in r["skipped"]]
     return "\n".join(lines) + "\n"
 
 
