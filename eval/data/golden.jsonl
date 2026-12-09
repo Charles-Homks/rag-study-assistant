@@ -1,0 +1,36 @@
+{"q": "Which cipher was selected to become the Advanced Encryption Standard?", "doc": "Advanced_Encryption_Standard.md", "expect": ["Rijndael"]}
+{"q": "Who designed the cipher that became AES?", "doc": "Advanced_Encryption_Standard.md", "expect": ["Daemen", "Rijmen"]}
+{"q": "What block size does AES operate on?", "doc": "Advanced_Encryption_Standard.md", "expect": ["128 bits", "128-bit"]}
+{"q": "Which US agency announced AES as a federal standard?", "doc": "Advanced_Encryption_Standard.md", "expect": ["NIST", "National Institute of Standards and Technology"]}
+{"q": "What happens in the SubBytes step of AES?", "doc": "Advanced_Encryption_Standard.md", "expect": ["SubBytes"]}
+{"q": "Describe the MixColumns transformation.", "doc": "Advanced_Encryption_Standard.md", "expect": ["MixColumns"]}
+{"q": "What are related-key attacks on AES?", "doc": "Advanced_Encryption_Standard.md", "expect": ["related-key"]}
+{"q": "What is the AES key schedule?", "doc": "Advanced_Encryption_Standard.md", "expect": ["key schedule"]}
+{"q": "Who invented the RSA algorithm?", "doc": "RSA_cryptosystem.md", "expect": ["Rivest", "Shamir", "Adleman"]}
+{"q": "In what year was RSA first publicly described?", "doc": "RSA_cryptosystem.md", "expect": ["1977"]}
+{"q": "Which hard mathematical problem does RSA rely on?", "doc": "RSA_cryptosystem.md", "expect": ["factoring", "factorization"]}
+{"q": "How is the totient used to generate RSA keys?", "doc": "RSA_cryptosystem.md", "expect": ["totient"]}
+{"q": "Which GCHQ mathematician developed an equivalent system earlier?", "doc": "RSA_cryptosystem.md", "expect": ["Cocks"]}
+{"q": "Why does textbook RSA need a padding scheme?", "doc": "RSA_cryptosystem.md", "expect": ["OAEP", "padding"]}
+{"q": "Which public exponent value is most commonly used in RSA?", "doc": "RSA_cryptosystem.md", "expect": ["65537"]}
+{"q": "How are RSA signatures created and verified?", "doc": "RSA_cryptosystem.md", "expect": ["signature"]}
+{"q": "How do digital signatures use a private key?", "doc": "Public_key_cryptography.md", "expect": ["digital signature"]}
+{"q": "What role did Diffie and Hellman play in public-key cryptography?", "doc": "Public_key_cryptography.md", "expect": ["Diffie"]}
+{"q": "How can a man-in-the-middle attack defeat public-key encryption?", "doc": "Public_key_cryptography.md", "expect": ["man-in-the-middle"]}
+{"q": "What is a public key infrastructure for?", "doc": "Public_key_cryptography.md", "expect": ["public key infrastructure", "PKI"]}
+{"q": "Why do practical systems combine symmetric and asymmetric encryption?", "doc": "Public_key_cryptography.md", "expect": ["hybrid"]}
+{"q": "Why is public-key encryption slower than symmetric encryption?", "doc": "Public_key_cryptography.md", "expect": ["computationally", "slower", "symmetric"]}
+{"q": "Which protocol did TLS evolve from?", "doc": "Transport_Layer_Security.md", "expect": ["Secure Sockets Layer", "SSL"]}
+{"q": "What happens during the TLS handshake?", "doc": "Transport_Layer_Security.md", "expect": ["handshake"]}
+{"q": "Which RFC defines TLS 1.3?", "doc": "Transport_Layer_Security.md", "expect": ["8446"]}
+{"q": "What was the Heartbleed bug?", "doc": "Transport_Layer_Security.md", "expect": ["Heartbleed"]}
+{"q": "What does forward secrecy protect against in TLS?", "doc": "Transport_Layer_Security.md", "expect": ["forward secrecy"]}
+{"q": "What was the POODLE attack?", "doc": "Transport_Layer_Security.md", "expect": ["POODLE"]}
+{"q": "What is preimage resistance?", "doc": "Cryptographic_hash_function.md", "expect": ["preimage"]}
+{"q": "What does collision resistance mean for a hash function?", "doc": "Cryptographic_hash_function.md", "expect": ["collision"]}
+{"q": "What is the Merkle–Damgård construction?", "doc": "Cryptographic_hash_function.md", "expect": ["Merkle"]}
+{"q": "How should passwords be stored using hash functions?", "doc": "Cryptographic_hash_function.md", "expect": ["password"]}
+{"q": "How are hash functions used to build message authentication codes?", "doc": "Cryptographic_hash_function.md", "expect": ["HMAC", "message authentication code"]}
+{"q": "Which hash function family includes SHA-256?", "doc": "Cryptographic_hash_function.md", "expect": ["SHA-2"]}
+{"q": "What was wrong with MD5?", "doc": "Cryptographic_hash_function.md", "expect": ["MD5"]}
+{"q": "How is a hash used to verify file integrity?", "doc": "Cryptographic_hash_function.md", "expect": ["integrity"]}
