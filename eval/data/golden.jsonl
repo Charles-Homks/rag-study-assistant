@@ -14,12 +14,12 @@
 {"q": "Why does textbook RSA need a padding scheme?", "doc": "RSA_cryptosystem.md", "expect": ["OAEP", "padding"]}
 {"q": "Which public exponent value is most commonly used in RSA?", "doc": "RSA_cryptosystem.md", "expect": ["65537"]}
 {"q": "How are RSA signatures created and verified?", "doc": "RSA_cryptosystem.md", "expect": ["signature"]}
-{"q": "How do digital signatures use a private key?", "doc": "Public-key_cryptography.md", "expect": ["digital signature"]}
-{"q": "What role did Diffie and Hellman play in public-key cryptography?", "doc": "Public-key_cryptography.md", "expect": ["Diffie"]}
-{"q": "How can a man-in-the-middle attack defeat public-key encryption?", "doc": "Public-key_cryptography.md", "expect": ["man-in-the-middle"]}
-{"q": "What is a public key infrastructure for?", "doc": "Public-key_cryptography.md", "expect": ["public key infrastructure", "PKI"]}
-{"q": "Why do practical systems combine symmetric and asymmetric encryption?", "doc": "Public-key_cryptography.md", "expect": ["hybrid"]}
-{"q": "Why is public-key encryption slower than symmetric encryption?", "doc": "Public-key_cryptography.md", "expect": ["computationally", "slower", "symmetric"]}
+{"q": "How do digital signatures use a private key?", "doc": "Public_key_cryptography.md", "expect": ["digital signature"]}
+{"q": "What role did Diffie and Hellman play in public-key cryptography?", "doc": "Public_key_cryptography.md", "expect": ["Diffie"]}
+{"q": "How can a man-in-the-middle attack defeat public-key encryption?", "doc": "Public_key_cryptography.md", "expect": ["man-in-the-middle"]}
+{"q": "What is a public key infrastructure for?", "doc": "Public_key_cryptography.md", "expect": ["public key infrastructure", "PKI"]}
+{"q": "Why do practical systems combine symmetric and asymmetric encryption?", "doc": "Public_key_cryptography.md", "expect": ["hybrid"]}
+{"q": "Why is public-key encryption slower than symmetric encryption?", "doc": "Public_key_cryptography.md", "expect": ["computationally", "slower", "symmetric"]}
 {"q": "Which protocol did TLS evolve from?", "doc": "Transport_Layer_Security.md", "expect": ["Secure Sockets Layer", "SSL"]}
 {"q": "What happens during the TLS handshake?", "doc": "Transport_Layer_Security.md", "expect": ["handshake"]}
 {"q": "Which RFC defines TLS 1.3?", "doc": "Transport_Layer_Security.md", "expect": ["8446"]}
