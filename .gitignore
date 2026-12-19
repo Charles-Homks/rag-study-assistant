@@ -1,11 +1,21 @@
+# Python
 __pycache__/
 *.pyc
-*.pyo
 .venv/
-venv/
-logs/
-uploads/
-exports/
-.streamlit/secrets.toml
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Runtime data (uploads, index, database) and secrets
+/data/
+/backend/data/
 .env
+
+# Evaluation corpus is downloaded, not committed (see eval/fetch_corpus.py)
+/eval/data/corpus/
+
 .DS_Store
